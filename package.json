@@ -2,7 +2,7 @@
   "name": "ronin",
   "version": "0.1.0",
   "private": true,
-  "description": "RONIN \u2014 A Vagabond-inspired first-person 3D multiplayer samurai combat game",
+  "description": "RONIN — A Vagabond-inspired first-person 3D multiplayer samurai combat game",
   "workspaces": [
     "shared",
     "client",
@@ -19,6 +19,8 @@
     "test:sim": "npx tsx --test \"shared/src/**/*.test.ts\""
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "concurrently": "^9.1.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
