@@ -36,7 +36,7 @@ fall out of reach. Stepping in too deep is as bad as standing too far.
 `WINDUP → (commit point) → ACTIVE → RECOVERY`
 
 - Before the commit point the attack can be **feinted**. After it, the direction is locked and
-  **turn rate is capped** (3 rad/s in windup, 1.5 rad/s while active), so a committed cut can't
+  **turn rate is capped** (1.2 rad/s in windup, 0.6 rad/s while active), so a committed cut can't
   track a sidestep.
 - **ACTIVE** sweeps the arc over time. The defender is hit on the tick the sweep crosses them,
   so a wide horizontal arrives at your flank later than at your centre.
