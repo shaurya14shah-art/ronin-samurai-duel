@@ -5,7 +5,7 @@ philosophical swordsmanship stories. It reproduces no manga characters, scenes, 
 designs. Central rule: **player skill > character stats.**
 
 Read first: `docs/PROJECT_STATE.md` (what's true now), then `docs/ROADMAP.md`.
-`client/GAME_STATE_TRANSFER.md` and `GEMINI.md` are older and overstate what works.
+`docs/archive/` and `GEMINI.md` are older and overstate what works.
 
 ## Toolchain
 
@@ -15,10 +15,11 @@ Read first: `docs/PROJECT_STATE.md` (what's true now), then `docs/ROADMAP.md`.
 
 ```bash
 npm test                         # all client + shared tests
-npx tsx --test shared/src/**/*.test.ts   # sim tests only
+npm run test:sim                 # sim + AI tests only
 npm run dev:client               # Vite (default port 3000)
 npm run dev:server               # Colyseus on 2567
-(cd client && npx tsc --noEmit)  # typecheck; currently 2 known forge errors
+npx tsc --noEmit -p client       # typecheck (clean)
+npm run build                    # shared + client + server
 ```
 
 ## Architecture rules
@@ -48,6 +49,14 @@ npm run dev:server               # Colyseus on 2567
 16.6 ms frame. Sim < 0.5 ms for a 2-fighter duel. Measure before optimising; record numbers in
 `docs/PERFORMANCE.md` when it exists.
 
+## Directory map
+
+- `shared/src/combat/`: the rules (`constants.ts` is every tuning number), the AI (`ai.ts`), tests
+- `client/src/duel/`: everything that connects the sim to the browser game
+- `client/src/world/`: terrain, structures, atmosphere, saves; `WorldScene.ts` wires it all
+- `client/src/forge/`: forging minigame (parked; only blade length reaches combat)
+- `docs/`: design and state. Keep `PROJECT_STATE.md` honest at the end of every session
+
 ## Status
 
-Phase 1 of `docs/ROADMAP.md` (shared duel sim). See `docs/PROJECT_STATE.md`.
+Roadmap steps 0–2 done, 3–4 built but awaiting a hand-played duel. See `docs/PROJECT_STATE.md`.

@@ -1,31 +1,24 @@
 # Architecture
 
-## Current (as found, 2026-10-02)
+## Current (end of session 1)
 
 ```
-client/ (Vite, Three 0.170, React only for the forge)
-  core/main.ts          Game loop, post-processing (bloom + manga grade), menu
-  core/InputSystem.ts   Singleton; DOM events → callbacks + polled state
-  world/WorldScene.ts   God object (~1.1k lines): terrain, props, encounters, audio wiring, saves, UI glue
-  combat/CombatSystem.ts  Player combat state machine (~1.2k lines). Reads input, mutates PlayerStats,
-                          drives WeaponModel, calls CollisionSystem, dispatches window events
-  combat/CollisionSystem.ts  Swept blade vs AABB, random crits, XP
-  combat/SwordPhysics.ts     Segment/arc data (mostly unused by hit detection)
-  world/AdaptiveRival.ts     AI + its own mesh, animation and attack resolution in one class
-server/ (Colyseus 0.16)  WorldRoom (trusts client), ForgeRoom
-shared/                  Forge material math, stat-gain progression
+shared/src/combat/      Deterministic duel sim + AI (see "Target", now implemented)
+client/src/duel/
+  DuelDirector.ts       One Duel for the world: player, rivals, dummies. Fixed 60 Hz accumulator,
+                        engagement/standoff, sim↔walker position ownership, events → audio/camera
+  PlayerIntent.ts       Mouse/keys → DuelistInput (gesture-directed cuts, guard line by flick)
+  PlayerSword.ts        First-person WeaponModel driven by the player's sim phase
+  RivalFigure.ts        Rival body/blade posed from sim state
+client/src/world/WorldScene.ts  Still the world god object (terrain, props, audio, saves, UI glue),
+                        but no combat logic
+server/                 Colyseus. WorldRoom is the old trusting stub. Not yet on the sim
 ```
 
-Coupling problems that block the vision:
+The client imports the sim through the `@ronin/combat` alias (`client/vite.config.ts`,
+`client/tsconfig.json` paths). Tests run with `--tsconfig client/tsconfig.json` so the alias resolves.
 
-- Combat **rules**, **presentation** and **input** live in the same classes. Rules depend on
-  `THREE.Object3D`, `window.dispatchEvent` and `Math.random`.
-- Player and AI resolve attacks asymmetrically. The player uses a swept blade; the AI uses an
-  instantaneous cone. Two humans in multiplayer would need a third path.
-- Time is variable-dt with ad-hoc 120 Hz substeps, plus a hit-pause time scale that also slows
-  the rules. That's fine for one player and unusable for networked determinism.
-
-## Target
+## Target (sim and AI now implemented; server and prediction pending)
 
 ```
 shared/src/combat/     PURE, deterministic, fixed 60 Hz tick, no DOM/Three/random
