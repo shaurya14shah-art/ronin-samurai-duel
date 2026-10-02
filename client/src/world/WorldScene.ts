@@ -16,6 +16,7 @@ import { SkillTreeSystem } from '../player/SkillTreeSystem';
 import { SkillTreeUI } from '../player/SkillTreeUI';
 import { SwordSchoolSystem, SwordSchool } from '../progression/SwordSchools';
 import { mountForge } from '../forge/ReactForgeApp';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
@@ -63,8 +64,6 @@ export class WorldScene {
     private pointerTarget: HTMLElement | null = null;
     private isInitialized = false;
     private lastStatus = '';
-    private leavesSystem?: THREE.Points;
-    private firefliesSystem?: THREE.Points;
     private grassMesh?: THREE.InstancedMesh;
     private grassUniforms = { uTime: { value: 0 }, uWind: { value: 0.85 } };
     private terrain = new Terrain(20260917);
@@ -349,8 +348,13 @@ export class WorldScene {
         this.buildVagabondAtmosphere();
         this.buildCourtyard();
         this.buildGrove();
-        this.buildLeaves();
         this.buildGrass();
+        if (this.renderer) {
+            // Image-based light so steel, lacquer and wet stone have something to reflect.
+            const pmrem = new THREE.PMREMGenerator(this.renderer);
+            this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+            pmrem.dispose();
+        }
         this.structures = new Structures(this.scene, this.terrain);
         this.structures.build();
         this.atmosphere = new Atmosphere(this.scene, this.renderer, this.camera, this.terrain);
@@ -612,21 +616,6 @@ export class WorldScene {
         });
     }
 
-    private createCircleTexture(r: number, g: number, b: number): THREE.CanvasTexture {
-        const canvas = document.createElement('canvas');
-        canvas.width = 64;
-        canvas.height = 64;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-            const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
-            grad.addColorStop(0, `rgba(${r},${g},${b},1)`);
-            grad.addColorStop(0.5, `rgba(${r},${g},${b},0.8)`);
-            grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, 64, 64);
-        }
-        return new THREE.CanvasTexture(canvas);
-    }
 
     private buildGrove(): void {
         const bambooTex = makeBambooTexture();
@@ -701,36 +690,6 @@ export class WorldScene {
         upperCrowns.castShadow = false;
         upperCrowns.receiveShadow = true;
         this.scene.add(upperCrowns);
-    }
-
-    private buildLeaves(): void {
-        const leafTexture = this.createCircleTexture(195, 85, 35);
-        const geometry = new THREE.BufferGeometry();
-        const positions = new Float32Array(160 * 3);
-        for (let i = 0; i < positions.length; i += 3) {
-            positions[i] = Math.random() * 50 - 25;
-            positions[i + 1] = Math.random() * 14;
-            positions[i + 2] = Math.random() * 50 - 35;
-        }
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        this.leavesSystem = new THREE.Points(geometry, new THREE.PointsMaterial({
-            color: 0xb9652a, size: 0.1, map: leafTexture, transparent: true, opacity: 0.85, depthWrite: false
-        }));
-        this.scene.add(this.leavesSystem);
-
-        const fireflyTexture = this.createCircleTexture(254, 240, 138);
-        const fireflyGeo = new THREE.BufferGeometry();
-        const fireflyPositions = new Float32Array(100 * 3);
-        for (let i = 0; i < fireflyPositions.length; i += 3) {
-            fireflyPositions[i] = (Math.random() - 0.5) * 36;
-            fireflyPositions[i + 1] = 0.5 + Math.random() * 4.5;
-            fireflyPositions[i + 2] = (Math.random() - 0.5) * 36 - 8;
-        }
-        fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
-        this.firefliesSystem = new THREE.Points(fireflyGeo, new THREE.PointsMaterial({
-            color: 0xfde047, size: 0.08, map: fireflyTexture, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false
-        }));
-        this.scene.add(this.firefliesSystem);
     }
 
     private buildGrass(): void {
@@ -892,30 +851,12 @@ export class WorldScene {
             this.environmentManager.applyExternalLighting(light.color, light.intensity, light.position, this.atmosphere.getNightFactor(), this.firstPersonController.object.position);
             const fog = this.atmosphere.getFogState();
             this.environmentManager.applyExternalFog(fog.color, fog.density, fog.background);
+            this.scene.environmentIntensity = 0.12 + 0.43 * (1 - this.atmosphere.getNightFactor());
         } else {
             this.environmentManager.update(dt);
         }
         if (this.grassMesh) {
             this.grassUniforms.uTime.value += dt;
-        }
-        if (this.firefliesSystem) {
-            const positions = this.firefliesSystem.geometry.attributes.position.array as Float32Array;
-            for (let i = 0; i < positions.length; i += 3) {
-                positions[i] += Math.sin(this.totalWorldTime * 1.2 + i) * dt * 0.25;
-                positions[i + 1] += Math.cos(this.totalWorldTime * 1.5 + i) * dt * 0.15;
-                positions[i + 2] += Math.sin(this.totalWorldTime * 0.9 + i) * dt * 0.25;
-            }
-            this.firefliesSystem.geometry.attributes.position.needsUpdate = true;
-        }
-        if (this.leavesSystem) {
-            const positions = this.leavesSystem.geometry.attributes.position.array as Float32Array;
-            for (let i = 0; i < positions.length; i += 3) {
-                positions[i] += dt * 0.3;
-                positions[i + 1] -= dt * (0.4 + (i % 5) * 0.1);
-                if (positions[i + 1] < 0) positions[i + 1] = 14;
-                if (positions[i] > 25) positions[i] = -25;
-            }
-            this.leavesSystem.geometry.attributes.position.needsUpdate = true;
         }
         this.chunkTimer += dt;
         if (this.chunkTimer >= 0.2) {

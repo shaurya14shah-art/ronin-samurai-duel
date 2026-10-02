@@ -15,7 +15,7 @@ export class Atmosphere {
     private readonly transform = new THREE.Object3D();
     private readonly cameraPosition = new THREE.Vector3();
     private readonly cameraQuaternion = new THREE.Quaternion();
-    private readonly starMaterial = this.material(new THREE.PointsMaterial({ color: 0xdfe8ff, size: 0.8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
+    private readonly starMaterial = this.material(new THREE.PointsMaterial({ color: 0xdfe8ff, size: 0.45, map: softDot(), alphaTest: 0.02, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
     private readonly rainMaterial = this.material(new THREE.PointsMaterial({ color: 0xa8c0d8, size: 0.06, transparent: true, opacity: 0, depthWrite: false }));
     private readonly moonMaterial = this.material(new THREE.MeshStandardMaterial({ color: 0x181a20, emissive: 0xf3ead2, emissiveIntensity: 1, transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false, toneMapped: false }));
     private readonly stars: THREE.Points;
@@ -48,9 +48,11 @@ export class Atmosphere {
     private disposed = false;
 
     constructor(private scene: THREE.Scene, _renderer: THREE.WebGLRenderer | undefined, private camera: THREE.Camera, private terrain: Terrain) {
-        const starPositions = new Float32Array(900 * 3);
-        for (let i = 0; i < 900; i++) {
-            const y = 1 - 2 * (i + 0.5) / 900;
+        // Stars sit on the far sky sphere and are depth-tested, so terrain, trees and the
+        // player's own body hide them (they used to draw over everything as white specks).
+        const starPositions = new Float32Array(420 * 3);
+        for (let i = 0; i < 420; i++) {
+            const y = 0.08 + 0.92 * (i + 0.5) / 420;
             const r = Math.sqrt(1 - y * y);
             starPositions[i * 3] = Math.cos(i * 2.399963) * r;
             starPositions[i * 3 + 1] = y;
@@ -358,4 +360,18 @@ export class Atmosphere {
         this.walkers.length = 0;
         this.root.clear();
     }
+}
+
+/** Soft round sprite so points read as distant lights, not square pixels. */
+function softDot(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 32, 32);
+    return new THREE.CanvasTexture(c);
 }

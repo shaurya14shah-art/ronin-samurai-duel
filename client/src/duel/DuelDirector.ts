@@ -119,7 +119,6 @@ export class DuelDirector {
 
     public equipWeapon(weapon: any): void {
         if (weapon?.geometry && weapon?.metallurgy) this.sword.weapon.replaceWeaponMesh(weapon.geometry, weapon.metallurgy);
-        else if (weapon?.id) this.sword.weapon.setWeaponScale(weapon.id);
         this.player.bladeLength = THREE.MathUtils.clamp(this.sword.bladeLength, 0.5, 1.3);
     }
 
@@ -255,14 +254,16 @@ export class DuelDirector {
                     ctl.addCamShake(0.02, 0.02, 0.03);
                     ctl.addCamKick(0, 0, -0.04);
                     this.sinceThreat = 0;
+                    this.sword.impact(0.6);
                 } else if (mine) {
+                    this.sword.impact(e.contact === 'jammed' ? 1.4 : 0.8);
                     feedback('hit');
                     ctl.addCamKick(0, 0, e.contact === 'jammed' ? -0.03 : 0.02);
                 }
                 break;
             }
             case 'block':
-                if (mine || atMe) feedback('block');
+                if (mine || atMe) { feedback('block'); this.sword.impact(1.2); }
                 if (atMe) ctl.addCamShake(0.012, 0.01, 0.01);
                 break;
             case 'guard_break':
@@ -274,7 +275,7 @@ export class DuelDirector {
                 if (atMe) ctl.addCamShake(0.02, 0.02, 0.02);
                 break;
             case 'clash':
-                if (mine || atMe) { feedback('clash'); ctl.addCamShake(0.018, 0.018, 0.012); }
+                if (mine || atMe) { feedback('clash'); ctl.addCamShake(0.018, 0.018, 0.012); this.sword.impact(1.5); }
                 break;
             case 'death': {
                 const site = this.sites.find(s => s.id === e.a);
