@@ -96,12 +96,14 @@ interface Observation {
   guardLine: Line;
   /** Heard, not read off a meter: heavy breathing below ~30 stamina. */
   winded: boolean;
+  drawn: boolean;
 }
 
 function observe(d: Duelist, tick: number): Observation {
   return {
     tick, pos: { ...d.pos }, phase: d.phase, phaseTime: d.phaseTime, kind: d.attack?.kind ?? null,
     committed: d.attack?.committed ?? false, guarding: d.guarding, guardLine: d.guardLine, winded: d.stamina < 30,
+    drawn: d.drawn,
   };
 }
 
@@ -192,9 +194,16 @@ export class DuelAI {
       input.stance = this.personality.stance;
       return input;
     }
-    if (me.phase === 'sheathed') { input.draw = true; return input; }
-
     const d = dist(me.pos, o.pos);
+    if (me.phase === 'sheathed') {
+      // Standoff: while the other blade stays sheathed and out of reach, so does ours.
+      // If they walk into draw-cut range still sheathed, that is the opening.
+      if (!o.drawn && d > 3.2) return input;
+      if (!o.drawn && d < me.armReach + me.bladeLength + 0.2) input.attack = { dir: 'horiz_l', committed: false };
+      else input.draw = true;
+      return input;
+    }
+
     const myReach = me.armReach + me.bladeLength;
     const ideal = me.armReach + me.bladeLength * 0.8 + this.personality.spacing;
 

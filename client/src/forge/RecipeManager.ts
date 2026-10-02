@@ -17,7 +17,7 @@ export interface WeaponStats {
     durability: number;
     weight: number;
     // Forge-derived combat overrides (optional: absent on non-forged weapons).
-    // These are REAL combat values, consumed by CombatSystem.equipWeapon.
+    // These are REAL combat values, blade length feeds the duel sim via DuelDirector.equipWeapon; the rest is not yet wired (see docs/PROJECT_STATE.md).
     reachCm?: number;
     recoveryMs?: number;
     staminaCost?: number;

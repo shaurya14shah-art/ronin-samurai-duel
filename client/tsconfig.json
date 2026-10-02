@@ -11,11 +11,18 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "outDir": "./dist",
-    "rootDir": "./src",
     "paths": {
-      "@ronin/shared/*": ["../shared/src/*"]
-    }
+      "@ronin/combat": [
+        "../shared/src/combat/index.ts"
+      ],
+      "@ronin/shared/*": [
+        "../shared/src/*"
+      ]
+    },
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*"],
-  "references": [{ "path": "../shared" }]
+  "include": [
+    "src/**/*"
+  ]
 }

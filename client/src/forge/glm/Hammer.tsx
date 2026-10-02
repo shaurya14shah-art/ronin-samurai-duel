@@ -53,7 +53,7 @@ export default function Hammer({
   const tipAvg = profile.slice(Math.floor(N * 0.75)).reduce((a, b) => a + b, 0) / Math.max(1, N - Math.floor(N * 0.75));
   const avgThickness = profile.reduce((a, b) => a + b, 0) / N;
 
-  const dynamicSori = Number(Math.max(0.4, Math.min(4.5, (arch.curve ?? 0.018) * 100 + (baseAvg - tipAvg) * 1.8)).toFixed(1));
+  const dynamicSori = Number(Math.max(0.4, Math.min(4.5, arch.sori + (baseAvg - tipAvg) * 1.8)).toFixed(1));
   const baseThickMm = Number((7.5 * Math.max(0.5, Math.min(1.3, baseAvg))).toFixed(1));
   const tipThickMm = Number((4.5 * Math.max(0.4, Math.min(1.2, tipAvg))).toFixed(1));
   const cutEfficiencyBonus = Math.round(Math.min(99, Math.max(40, 52 + dynamicSori * 7 + (0.50 / Math.max(0.25, tipThickMm / 10)) * 26)));

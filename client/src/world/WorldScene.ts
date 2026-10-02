@@ -3,11 +3,10 @@ import { FirstPersonController } from '../player/FirstPersonController';
 import { InputSystem } from '../core/InputSystem';
 import { EnvironmentManager } from './EnvironmentManager';
 import { InteractableForge } from './InteractableForge';
-import { CombatSystem, CombatPhase } from '../combat/CombatSystem';
 import { PlayerStats } from '../player/PlayerStats';
 import { PlayerHUD } from '../player/PlayerHUD';
-import { TrainingDummy } from './TrainingDummy';
-import { AdaptiveRival } from './AdaptiveRival';
+import { DuelDirector } from '../duel/DuelDirector';
+import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
 import { Structures } from './Structures';
 import { Atmosphere } from './Atmosphere';
@@ -20,17 +19,16 @@ import { mountForge } from '../forge/ReactForgeApp';
 
 import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
-import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId, type RivalMemory } from './JourneySave';
+import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { makeGroundMaps, makeBambooTexture, makeSkyTexture, mulberry } from './textures';
 
-const LANDMARKS: { id: RivalId; name: string; rivalName: string; x: number; z: number; profile: number }[] = [
-    { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', x: -70, z: 16, profile: 0 },
-    { id: 'hamlet', name: 'Reed Hamlet', rivalName: 'Aya of the Reeds', x: 55, z: -44, profile: 1 },
-    { id: 'bridge', name: 'Old Stone Crossing', rivalName: 'Jiro of the Crossing', x: 76, z: 10, profile: 2 },
-    { id: 'battlefield', name: 'Field of Quiet Banners', rivalName: 'Sora of the Banners', x: 0, z: 78, profile: 0 },
-    { id: 'bamboo', name: 'Whispering Bamboo', rivalName: 'Kaede of the Grove', x: 0, z: -70, profile: 2 }
+const LANDMARKS: { id: RivalId; name: string; rivalName: string; x: number; z: number; personality: PersonalityName; robe: number }[] = [
+    { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', x: -70, z: 16, personality: 'patient', robe: 0x2a3346 },
+    { id: 'hamlet', name: 'Reed Hamlet', rivalName: 'Aya of the Reeds', x: 55, z: -44, personality: 'aggressive', robe: 0x4a2a24 },
+    { id: 'bridge', name: 'Old Stone Crossing', rivalName: 'Jiro of the Crossing', x: 76, z: 10, personality: 'counter', robe: 0x30302c },
+    { id: 'battlefield', name: 'Field of Quiet Banners', rivalName: 'Sora of the Banners', x: 0, z: 78, personality: 'survivor', robe: 0x3c3a2a },
+    { id: 'bamboo', name: 'Whispering Bamboo', rivalName: 'Kaede of the Grove', x: 0, z: -70, personality: 'teacher', robe: 0x24342c }
 ];
-type Encounter = { id: RivalId; rival: AdaptiveRival; spawn: THREE.Vector3; profile: number; memory: RivalMemory; engaged: boolean; aggressive: boolean; lastHealth: number };
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
 type Outcome = 'death';
 
@@ -38,15 +36,13 @@ export class WorldScene {
     private firstPersonController: FirstPersonController;
     private environmentManager: EnvironmentManager;
     private interactableForge: InteractableForge;
-    private combatSystem: CombatSystem;
+    private director: DuelDirector;
     private playerStats: PlayerStats;
     private playerHUD: PlayerHUD;
     private inventorySystem: InventorySystem;
     private inventoryUI: InventoryUI;
     private skillTreeSystem: SkillTreeSystem;
     private skillTreeUI: SkillTreeUI;
-    private targets: (TrainingDummy | AdaptiveRival)[] = [];
-    private encounters: Encounter[] = [];
     private journey = loadJourney() ?? freshJourney();
     private savedJourney = loadJourney() !== null;
     private totalWorldTime = 0;
@@ -86,8 +82,7 @@ export class WorldScene {
         window.addEventListener('keydown', this.onWorldKeyDown, true);
 
         const input = InputSystem.getInstance();
-        this.combatSystem = new CombatSystem(camera, input, this.targets, this.playerStats);
-        this.combatSystem.cameraEffects = this.firstPersonController;
+        this.director = new DuelDirector(scene, camera, () => this.firstPersonController, this.playerStats, (x, z) => this.terrain.sampleHeight(x, z), input);
         input.on('pointerlockchange', locked => {
             if (locked && (this.forgeOpen || this.outcome)) {
                 input.exitPointerLock();
@@ -102,7 +97,7 @@ export class WorldScene {
 
         this.inventorySystem = new InventorySystem();
         this.inventoryUI = new InventoryUI(this.inventorySystem, weapon => {
-            this.combatSystem.equipWeapon(weapon);
+            this.director.equipWeapon(weapon);
         });
         this.inventoryUI.init();
         for (const weapon of this.journey.weapons) this.inventorySystem.addWeapon(weapon);
@@ -151,12 +146,6 @@ export class WorldScene {
             const heavy = (event as CustomEvent<{ heavy: boolean }>).detail?.heavy;
             this.soundscape.swingWhoosh(heavy ? 1 : 0.6);
             soundEngine.playSwing(heavy ? 0.85 : 0.6, heavy ? 320 : 220);
-            const player = this.firstPersonController.object.position;
-            for (const encounter of this.encounters) {
-                if (!encounter.rival.isDead && Math.hypot(player.x - encounter.rival.position.x, player.z - encounter.rival.position.z) < 4) {
-                    encounter.aggressive = true;
-                }
-            }
         });
     }
 
@@ -311,8 +300,8 @@ export class WorldScene {
         }
         this.forgeOpen = true;
         this.pointerTarget = document.pointerLockElement as HTMLElement | null;
-        this.combatSystem.reset();
-        this.combatSystem.weapon.mesh.visible = false;
+        this.director.setIntentEnabled(false);
+        this.director.sword.weapon.mesh.visible = false;
         input.exitPointerLock();
         this.notify('At the forge · the world is paused. Finish your blade or cancel to return.');
         mountForge(root, forgedWeapon => {
@@ -331,8 +320,8 @@ export class WorldScene {
 
     private closeForge(): void {
         this.forgeOpen = false;
-        this.combatSystem.reset();
-        this.combatSystem.weapon.mesh.visible = true;
+        this.director.setIntentEnabled(true);
+        this.director.sword.weapon.mesh.visible = true;
         this.updateObjective();
         this.resumePointerLock();
     }
@@ -373,14 +362,10 @@ export class WorldScene {
             this.renderer.toneMappingExposure = 1.05;
             this.renderer.setSize(window.innerWidth, window.innerHeight);
         }
-        for (const x of [-5, 5]) {
-            const dummy = new TrainingDummy();
-            dummy.setPosition(x, 0, -5);
-            this.scene.add(dummy);
-            this.targets.push(dummy);
-        }
+        for (const x of [-5, 5]) this.director.addDummy(x, -5);
         this.updateTerrain(true);
-        this.spawnEncounters();
+        this.director.setWorldTime(this.totalWorldTime);
+        for (const landmark of LANDMARKS) this.director.addRival(landmark, this.journey.rivals[landmark.id]);
         this.scene.add(this.interactableForge.getMesh(), this.camera);
         this.buildOutcomeDialog();
         this.applySavedLighting();
@@ -397,31 +382,6 @@ export class WorldScene {
         const fog = this.atmosphere.getFogState();
         this.environmentManager.applyExternalFog(fog.color, fog.density, fog.background);
         this.renderer.render(this.scene, this.camera);
-    }
-
-    private spawnEncounters(): void {
-        for (const landmark of LANDMARKS) {
-            const memory = this.journey.rivals[landmark.id];
-            const rival = new AdaptiveRival();
-            const ground = this.terrain.sampleHeight(landmark.x, landmark.z);
-            const spawn = new THREE.Vector3(landmark.x, ground, landmark.z);
-            rival.configureEncounter(landmark.profile);
-            rival.reset(spawn);
-            rival.position.y = ground;
-            this.scene.add(rival);
-            this.encounters.push({ id: landmark.id, rival, spawn, profile: landmark.profile, memory, engaged: false, aggressive: false, lastHealth: rival.health });
-        }
-        this.refreshDormancy();
-    }
-
-    private refreshDormancy(): void {
-        for (const encounter of this.encounters) {
-            const defeated = this.totalWorldTime < encounter.memory.defeatedUntil;
-            encounter.rival.visible = !defeated;
-            encounter.rival.position.y = this.terrain.sampleHeight(encounter.rival.position.x, encounter.rival.position.z);
-            if (defeated && encounter.rival.position.distanceTo(encounter.spawn) > 0.5) encounter.rival.reset(encounter.spawn);
-        }
-        this.targets = this.targets.filter(target => target instanceof TrainingDummy || this.encounters.some(encounter => encounter.rival === target));
     }
 
     public getPlayerHpRatio(): number {
@@ -830,8 +790,8 @@ export class WorldScene {
         if (this.outcome || !this.outcomeDialog) return;
         this.outcome = outcome;
         this.pointerTarget = document.pointerLockElement as HTMLElement | null || this.pointerTarget;
-        this.combatSystem.reset();
-        this.combatSystem.weapon.mesh.visible = false;
+        this.director.setIntentEnabled(false);
+        this.director.sword.weapon.mesh.visible = false;
         InputSystem.getInstance().exitPointerLock();
         const panel = document.createElement('div');
         panel.style.cssText = 'padding:36px;display:grid;gap:20px;';
@@ -860,8 +820,9 @@ export class WorldScene {
         this.playerStats.currentHp = this.playerStats.maxHp;
         this.playerStats.currentStamina = this.playerStats.maxStamina;
         this.playerStats.currentComposure = this.playerStats.maxComposure;
-        this.combatSystem.reset();
-        this.combatSystem.weapon.mesh.visible = true;
+        this.director.revive();
+        this.director.setIntentEnabled(true);
+        this.director.sword.weapon.mesh.visible = true;
         this.outcomeDialog?.close();
         this.outcome = null;
         this.playerHUD.update();
@@ -882,14 +843,7 @@ export class WorldScene {
         else if (Math.hypot(player.x, player.z) < 12) {
             this.notify(`${this.getLocationName()} · Follow a path beyond the torii to roam. Forge at the shelter; practice on the straw dummies.`);
         } else {
-            let nearest = '';
-            let nearestDistance = Infinity;
-            for (const encounter of this.encounters) {
-                const distance = Math.hypot(player.x - encounter.rival.position.x, player.z - encounter.rival.position.z);
-                if (distance < nearestDistance) { nearest = encounter.rival.temperament; nearestDistance = distance; }
-            }
-            const status = nearestDistance < 6 ? `A rival watches · ${nearest}` : 'The road is quiet';
-            this.notify(`${this.getLocationName()} · ${status}. T: parry · F: guard · Q: step.`);
+            this.notify(this.getLocationName());
         }
     }
 
@@ -919,12 +873,10 @@ export class WorldScene {
         dt = Math.min(dt, 0.05);
         this.totalWorldTime += dt;
         this.firstPersonController.update(dt, input);
-        this.combatSystem.update(dt);
-        this.firstPersonController.movementScale = this.combatSystem.isActing ? 0.45 : 1;
+        this.director.update(dt);
         if (this.structures) this.structures.update(this.firstPersonController.object.position, dt);
         if (this.atmosphere) this.atmosphere.update(dt, this.firstPersonController.object.position);
         this.resolveProps();
-        this.updateEncounters(dt);
         if (this.playerStats.currentHp <= 0) {
             this.playerHUD.update();
             this.showOutcome('death');
@@ -979,45 +931,6 @@ export class WorldScene {
         this.updateObjective();
     }
 
-    private updateEncounters(dt: number): void {
-        const player = this.firstPersonController.object.position;
-        const drawn = (this.combatSystem as unknown as { isDrawn?: boolean }).isDrawn === true;
-        for (const encounter of this.encounters) {
-            const { rival } = encounter;
-            if (!rival.visible) continue;
-            const distance = Math.hypot(player.x - rival.position.x, player.z - rival.position.z);
-            if (rival.isDead) {
-                if (rival.health <= 0 && encounter.lastHealth > 0) {
-                    encounter.lastHealth = 0;
-                    encounter.memory.falls += 1;
-                    encounter.memory.defeatedUntil = this.totalWorldTime + 2400;
-                    this.saveJourney();
-                }
-                continue;
-            }
-            encounter.lastHealth = rival.health;
-            const inSanctuary = Math.hypot(player.x, player.z) < 25;
-            if (inSanctuary) {
-                encounter.engaged = false;
-                encounter.aggressive = false;
-            } else if (distance < 22 && !encounter.engaged) {
-                encounter.engaged = true;
-                encounter.aggressive = drawn;
-            }
-            if (!inSanctuary && (encounter.aggressive || drawn)) encounter.rival.update(dt, player, damage => {
-                if (this.playerStats.currentHp > 0) this.combatSystem.onIncomingAttack(damage, encounter.rival);
-            }, this.combatSystem.phase);
-            else encounter.rival.update(dt, player, () => {}, CombatPhase.IDLE);
-            if (distance > 30) {
-                encounter.engaged = false;
-                encounter.aggressive = false;
-                encounter.rival.reset(encounter.spawn);
-            }
-            encounter.rival.position.y = this.terrain.sampleHeight(encounter.rival.position.x, encounter.rival.position.z);
-        }
-        this.refreshDormancy();
-    }
-
     private updateAudio(dt: number): void {
         const player = this.firstPersonController.object.position;
         const moved = Math.hypot(player.x - this.previousPlayer.x, player.z - this.previousPlayer.z);
@@ -1037,17 +950,8 @@ export class WorldScene {
         const stats = this.playerStats;
         const exertion = Math.max(0, 1 - stats.currentStamina / Math.max(1, stats.maxStamina));
         this.soundscape.updateBreath(exertion, true);
-        let nearest = Infinity;
-        let nearestExertion = 0;
-        for (const encounter of this.encounters) {
-            if (!encounter.rival.visible) continue;
-            const distance = player.distanceTo(encounter.rival.position);
-            if (distance < nearest) {
-                nearest = distance;
-                nearestExertion = Math.max(0, 1 - encounter.rival.staminaRatio);
-            }
-        }
-        this.soundscape.setRivalBreath(nearestExertion, Math.max(0, 1 - nearest / 14));
+        const rival = this.director.nearestRival();
+        this.soundscape.setRivalBreath(rival?.exertion ?? 0, rival ? Math.max(0, 1 - rival.distance / 14) : 0);
     }
 
     public get hasSavedJourney(): boolean {
@@ -1110,7 +1014,11 @@ export class WorldScene {
         return this.firstPersonController;
     }
 
-    public getCombat(): CombatSystem {
-        return this.combatSystem;
+    public getDirector(): DuelDirector {
+        return this.director;
+    }
+
+    public getHudState(): { drawn: boolean; phase: string; guarding: boolean } {
+        return this.director.hudState();
     }
 }

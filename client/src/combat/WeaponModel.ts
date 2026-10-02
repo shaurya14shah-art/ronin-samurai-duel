@@ -169,7 +169,7 @@ export class WeaponModel {
 
     private animationTime = 0;
     private duration = 0.3;
-    private bladeLength = 0.95;
+    public bladeLength = 0.95;
 
     private currentSway = new THREE.Vector2();
     private targetSway = new THREE.Vector2();

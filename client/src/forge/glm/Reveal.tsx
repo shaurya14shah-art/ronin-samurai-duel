@@ -38,7 +38,7 @@ export default function Reveal({
   const N = profile?.length || 1;
   const baseAvg = profile?.slice(0, Math.max(1, Math.floor(N * 0.25))).reduce((a, b) => a + b, 0) / Math.max(1, Math.floor(N * 0.25)) || 1;
   const tipAvg = profile?.slice(Math.floor(N * 0.75)).reduce((a, b) => a + b, 0) / Math.max(1, N - Math.floor(N * 0.75)) || 1;
-  const dynamicSori = Number(Math.max(0.4, Math.min(4.5, (arch.curve ?? 0.018) * 100 + (baseAvg - tipAvg) * 1.8)).toFixed(1));
+  const dynamicSori = Number(Math.max(0.4, Math.min(4.5, arch.sori + (baseAvg - tipAvg) * 1.8)).toFixed(1));
   const baseThickMm = Number((7.5 * Math.max(0.5, Math.min(1.3, baseAvg))).toFixed(1));
   const tipThickMm = Number((4.5 * Math.max(0.4, Math.min(1.2, tipAvg))).toFixed(1));
   const baseWidthCm = Number((3.2 * (1 + (1 - baseAvg) * 0.5)).toFixed(1));

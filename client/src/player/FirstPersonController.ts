@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { InputSystem } from '../core/InputSystem';
 import { PlayerStats } from './PlayerStats';
-import { CombatPhase } from '../combat/CombatSystem';
 
 export type GroundSampler = (x: number, z: number) => number;
 
@@ -20,11 +19,11 @@ export class FirstPersonController {
     public stats?: PlayerStats;
     public sprintStaminaDrain: number = 5.0;
 
-    public phase: CombatPhase = CombatPhase.IDLE;
+    /** Set while the blade is mid-strike: the walker slows. */
+    public swinging = false;
     public guarding: boolean = false;
     public sheathed: boolean = false;
 
-    public setPhase(phase: CombatPhase): void { this.phase = phase; }
     public setGuarding(guarding: boolean): void { this.guarding = guarding; }
     public setSheathed(sheathed: boolean): void { this.sheathed = sheathed; }
 
@@ -76,7 +75,7 @@ export class FirstPersonController {
         const euler = new THREE.Euler(0, this.yaw, 0, 'YXZ');
         this.stepCooldown = Math.max(0, this.stepCooldown - dt);
 
-        const swinging = this.phase !== CombatPhase.IDLE && this.phase !== CombatPhase.RECOVERY;
+        const swinging = this.swinging;
         const guardLock = this.guarding || swinging;
 
         const dashKey = input.isKeyPressed('KeyQ');
@@ -105,16 +104,25 @@ export class FirstPersonController {
         const wish = new THREE.Vector3().addScaledVector(this.forward(), movement.z).addScaledVector(this.right(), movement.x);
         if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(speed * scale);
 
-        const accel = wish.lengthSq() > 0 ? 12 : 9;
-        this.velocity.x += (wish.x - this.velocity.x) * Math.min(1, accel * dt);
-        this.velocity.z += (wish.z - this.velocity.z) * Math.min(1, accel * dt);
-        this.velocity.multiplyScalar(Math.max(0, 1 - 2.4 * dt));
-
-        // Hard cap velocity at max wish speed to prevent floating-point overshoot
-        const maxVel = wish.length();
-        if (this.velocity.length() > maxVel) {
-            this.velocity.normalize().multiplyScalar(maxVel);
+        if (this.plantNext) {
+            this.plantNext = false;
+            this.velocity.set(0, this.velocity.y, 0);
         }
+        // Bounded acceleration: the body gathers speed over ~0.3 s and sheds it over ~0.4 s,
+        // so starting, stopping and turning all have weight.
+        const accel = (wish.lengthSq() > 0 ? 14 : 10) * scale;
+        const dvx = wish.x - this.velocity.x, dvz = wish.z - this.velocity.z;
+        const dv = Math.hypot(dvx, dvz), maxDv = accel * dt;
+        if (dv > maxDv) {
+            this.velocity.x += dvx / dv * maxDv;
+            this.velocity.z += dvz / dv * maxDv;
+        } else {
+            this.velocity.x = wish.x;
+            this.velocity.z = wish.z;
+        }
+        const cap = Math.min(shifting ? SPRINT_CAP : WALK_CAP, Math.max(this.walkSpeed, this.runSpeed)) * scale;
+        const speedNow = Math.hypot(this.velocity.x, this.velocity.z);
+        if (speedNow > cap) { this.velocity.x *= cap / speedNow; this.velocity.z *= cap / speedNow; }
 
         if (this.stepPhase > 0) {
             const stepDt = Math.min(dt, 0.18);
@@ -123,12 +131,11 @@ export class FirstPersonController {
             this.velocity.x = this.stepDirection.x * Math.min(distance, maxStepSpeed * stepDt) / dt;
             this.velocity.z = this.stepDirection.z * Math.min(distance, maxStepSpeed * stepDt) / dt;
             this.stepPhase = Math.max(0, this.stepPhase - dt / 0.18);
-        } else {
-            const moveDir = movement.applyEuler(euler);
-            const maxSpeed = Math.min(speed, shifting ? this.runSpeed : this.walkSpeed);
-            this.velocity.x = moveDir.x * maxSpeed * scale;
-            this.velocity.z = moveDir.z * maxSpeed * scale;
+            // A step ends planted, not sliding: momentum is dropped on the next update.
+            if (this.stepPhase === 0) this.plantNext = true;
         }
+        // Otherwise the accelerated velocity above stands: the body gathers speed and
+        // carries a little momentum when the keys are released.
 
         if (!this.isGrounded) {
             this.velocity.y += this.gravity * dt;
@@ -236,6 +243,7 @@ export class FirstPersonController {
     private readonly stepSpeed: number = 4.5;
     private readonly maxStepDistance: number = 1.6;
     private stepDirection: THREE.Vector3 = new THREE.Vector3();
+    private plantNext = false;
     private readonly stepStaminaCost: number = 15;
 
     public mouseSensitivity: number = 0.002;

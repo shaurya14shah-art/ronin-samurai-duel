@@ -9,10 +9,6 @@ export class PlayerHUD {
     private feedbackTimer?: number;
     private initialized = false;
     private crosshair: HTMLElement;
-    private stanceIndicator: HTMLElement;
-    private techniqueIndicator: HTMLElement;
-    private woundIndicators: HTMLElement[];
-    private drawnIndicator: HTMLElement;
 
     constructor(stats: PlayerStats) {
         this.stats = stats;
@@ -168,16 +164,6 @@ export class PlayerHUD {
         this.crosshair.className = 'hud-crosshair';
         this.crosshair.setAttribute('aria-hidden', 'true');
 
-        const diegetic = document.createElement('div');
-        diegetic.className = 'hud-diegetic';
-
-        this.stanceIndicator = this.createStanceIndicator();
-        this.techniqueIndicator = this.createTechniqueIndicator();
-        this.woundIndicators = this.createWoundIndicators();
-        this.drawnIndicator = this.createDrawnIndicator();
-
-        diegetic.append(this.drawnIndicator, this.stanceIndicator, this.techniqueIndicator, ...this.woundIndicators);
-
         const objectivePanel = document.createElement('div');
         objectivePanel.className = 'hud-objective';
         objectivePanel.setAttribute('role', 'status');
@@ -191,86 +177,7 @@ export class PlayerHUD {
         this.feedback.setAttribute('role', 'status');
         this.feedback.setAttribute('aria-atomic', 'true');
 
-        const controls = document.createElement('div');
-        controls.className = 'hud-controls';
-        controls.setAttribute('aria-label', 'Keyboard and mouse controls');
-        const hints = [
-            ['WASD', 'Move'], ['Shift', 'Sprint'], ['LMB', 'Attack'],
-            ['R', 'Commit'], ['RMB', 'Feint'], ['T', 'Parry'], ['F', 'Guard'],
-            ['Q', 'Footwork'], ['X', 'Draw/Sheath'], ['V', 'Stance'],
-            ['C', 'Technique'], ['Z', 'Standoff'], ['K', 'Skills'], ['Tab', 'Inventory'], ['Esc', 'Pause']
-        ];
-        for (const [key, action] of hints) {
-            const hint = document.createElement('span');
-            hint.className = 'hud-hint';
-            const keycap = document.createElement('kbd');
-            keycap.textContent = key;
-            hint.append(keycap, document.createTextNode(action));
-            controls.appendChild(hint);
-        }
-
-        this.container.append(style, this.vignetteElement, this.crosshair, diegetic, objectivePanel, this.feedback, controls);
-    }
-
-    private createStanceIndicator(): HTMLElement {
-        const item = document.createElement('div');
-        item.className = 'hud-diegetic-item';
-        item.innerHTML = `
-            <span class="hud-icon" aria-hidden="true">⚔</span>
-            <div>
-                <div class="hud-label">Stance</div>
-                <div class="hud-value stance-value">Middle</div>
-            </div>
-        `;
-        return item;
-    }
-
-    private createTechniqueIndicator(): HTMLElement {
-        const item = document.createElement('div');
-        item.className = 'hud-diegetic-item hidden';
-        item.innerHTML = `
-            <span class="hud-icon" aria-hidden="true">✦</span>
-            <div>
-                <div class="hud-label">Technique</div>
-                <div class="hud-value technique-value">None</div>
-            </div>
-        `;
-        return item;
-    }
-
-    private createDrawnIndicator(): HTMLElement {
-        const item = document.createElement('div');
-        item.className = 'hud-diegetic-item';
-        item.innerHTML = `
-            <span class="hud-icon" aria-hidden="true">☰</span>
-            <div>
-                <div class="hud-label">Blade</div>
-                <div class="hud-value drawn-value">Sheathed</div>
-            </div>
-        `;
-        return item;
-    }
-
-    private createWoundIndicators(): HTMLElement[] {
-        const wounds = [
-            { key: 'arm', icon: '💪', label: 'Arm' },
-            { key: 'leg', icon: '🦵', label: 'Leg' },
-            { key: 'torso', icon: '🫀', label: 'Torso' },
-            { key: 'weapon', icon: '⚔', label: 'Blade' },
-        ];
-        return wounds.map(w => {
-            const item = document.createElement('div');
-            item.className = 'hud-diegetic-item hidden';
-            item.dataset.wound = w.key;
-            item.innerHTML = `
-                <span class="hud-icon" aria-hidden="true">${w.icon}</span>
-                <div>
-                    <div class="hud-label">${w.label}</div>
-                    <div class="hud-bar"><div class="hud-bar-fill" style="transform: scaleX(0);"></div></div>
-                </div>
-            `;
-            return item;
-        });
+        this.container.append(style, this.vignetteElement, this.crosshair, objectivePanel, this.feedback);
     }
 
     private onWorldStatus = (event: Event): void => {
@@ -307,64 +214,16 @@ export class PlayerHUD {
     }
 
     public update(): void {
-        const combatSystem = (window as any).__RONIN_DEBUG__?.scene?.combatSystem;
-        
-        if (combatSystem) {
-            const stanceEl = this.stanceIndicator.querySelector('.stance-value');
-            if (stanceEl) {
-                stanceEl.textContent = typeof combatSystem.getStanceStyleName === 'function'
-                    ? combatSystem.getStanceStyleName()
-                    : combatSystem.getStanceName().charAt(0).toUpperCase() + combatSystem.getStanceName().slice(1);
-            }
-
-            const techniqueEl = this.techniqueIndicator.querySelector('.technique-value');
-            if (techniqueEl) {
-                const tech = combatSystem.selectedTechnique;
-                techniqueEl.textContent = tech === 'none' ? 'None' : tech.replace('_', ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
-                this.techniqueIndicator.classList.toggle('hidden', tech === 'none');
-            }
-
-            const drawnEl = this.drawnIndicator.querySelector('.drawn-value');
-            if (drawnEl) {
-                drawnEl.textContent = combatSystem.drawn ? 'Drawn' : 'Sheathed';
-            }
-
-            this.crosshair.classList.toggle('attacking', combatSystem.phase === 2 || combatSystem.phase === 3 || combatSystem.phase === 4);
-            this.crosshair.classList.toggle('parrying', combatSystem.phase === 6 && !combatSystem.blocking);
-            this.crosshair.classList.toggle('blocking', combatSystem.phase === 6 && combatSystem.blocking);
-
-            this.updateDistancePhase(combatSystem.getDistancePhase());
+        // Minimal by design: a faint crosshair that reflects the blade's state, and a vignette
+        // when badly hurt. Stamina and composure are felt through breathing and the blade, not bars.
+        const state = (window as any).__RONIN_DEBUG__?.scene?.getHudState?.() as { drawn: boolean; phase: string; guarding: boolean } | undefined;
+        if (state) {
+            this.crosshair.classList.toggle('attacking', state.phase === 'windup' || state.phase === 'active');
+            this.crosshair.classList.toggle('parrying', state.phase === 'parry');
+            this.crosshair.classList.toggle('blocking', state.guarding);
+            this.crosshair.classList.toggle('sheathed', !state.drawn);
         }
-
-        const staminaRatio = this.stats.getStaminaRatio();
-        const composureRatio = this.stats.getComposureRatio();
-        const healthRatio = this.stats.getHealthRatio();
-
-        this.vignetteElement.style.opacity = String(Math.max(0, 1 - healthRatio / 0.4));
-
-        for (const item of this.woundIndicators) {
-            const key = item.dataset.wound!;
-            const value = (this.stats as any).woundState?.[key] ?? 0;
-            if (value > 0) {
-                item.classList.remove('hidden');
-                const fill = item.querySelector('.hud-bar-fill') as HTMLElement;
-                if (fill) fill.style.transform = `scaleX(${value})`;
-            } else {
-                item.classList.add('hidden');
-            }
-        }
-
-        if (this.stats.isExhausted()) {
-            this.stanceIndicator.style.borderColor = 'rgba(180,80,40,.6)';
-        } else if (this.stats.isPanicked()) {
-            this.stanceIndicator.style.borderColor = 'rgba(180,100,40,.6)';
-        } else {
-            this.stanceIndicator.style.borderColor = 'rgba(120,90,60,.4)';
-        }
+        this.vignetteElement.style.opacity = String(Math.max(0, 1 - this.stats.getHealthRatio() / 0.4));
     }
 
-    private updateDistancePhase(phase: string): void {
-        const stanceEl = this.stanceIndicator;
-        stanceEl.dataset.distance = phase;
-    }
 }

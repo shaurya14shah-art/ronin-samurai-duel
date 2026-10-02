@@ -53,7 +53,9 @@ for (const hz of [30, 60, 120]) {
             e.tick();
             assert.ok(e.state.velocity.length() <= WALK_CAP + epsilon);
         }
-        assert.ok(Math.abs(e.body.position.lengthSq() - (WALK_CAP ** 2 + e.controller.playerHeight ** 2)) < epsilon);
+        // Bounded acceleration: a second of walking covers most, never all, of the capped distance.
+        const travelled = Math.hypot(e.body.position.x, e.body.position.z);
+        assert.ok(travelled <= WALK_CAP + epsilon && travelled > WALK_CAP * 0.8, `travelled ${travelled}`);
     });
 
     test(`sprinting requires stamina and caps speed at ${hz} Hz`, () => {

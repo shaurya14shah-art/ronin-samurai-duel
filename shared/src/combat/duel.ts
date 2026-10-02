@@ -26,6 +26,11 @@ export class Duel {
     return d;
   }
 
+  remove(id: string): void {
+    const i = this.fighters.findIndex(f => f.id === id);
+    if (i >= 0) this.fighters.splice(i, 1);
+  }
+
   get(id: string): Duelist | undefined {
     return this.fighters.find(f => f.id === id);
   }
