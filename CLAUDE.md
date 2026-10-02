@@ -41,7 +41,7 @@ npm run build                    # shared + client + server
 - Every new rule gets a test that would fail without it.
 - Hash-based or table-driven generation: verify the output distribution by counting it, not by
   reading the branches.
-- Keep files focused. `WorldScene.ts` and the legacy `CombatSystem.ts` are god objects to be
+- Keep files focused. `WorldScene.ts` is a god object to be
   split, not extended.
 
 ## Performance budget (desktop, 1080p)
