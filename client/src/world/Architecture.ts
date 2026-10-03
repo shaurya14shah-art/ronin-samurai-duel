@@ -681,3 +681,42 @@ export function archBridge(span: number, width: number, rise: number): { group: 
     for (const side of [-1, 1]) for (let i = 0; i <= Math.round(span / 0.5); i++) colliders.push({ x: -half + i * 0.5, z: side * (width / 2 + 0.05), radius: 0.18 });
     return { group: g, colliders, deckHeight: x => (Math.abs(x) <= half ? top(x) : null) };
 }
+
+// ── Static batching ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Merge every plain (non-instanced, non-skinned) mesh under `root` into one mesh per material
+ * and vertex layout, baked into `root`'s space. Hundreds of timbers become a handful of draw
+ * calls. Objects under any node in `keep` (moving parts, like the bell) are left alone.
+ */
+export function batchStatic(root: THREE.Object3D, keep: THREE.Object3D[] = []): void {
+    root.updateMatrixWorld(true);
+    const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const kept = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (keep.includes(p)) return true; return false; };
+    const groups = new Map<string, { material: THREE.Material; geos: THREE.BufferGeometry[]; shadow: boolean; meshes: THREE.Mesh[] }>();
+    root.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || Array.isArray(m.material) || kept(m)) return;
+        let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'uv1', 'color'].includes(name)) g.deleteAttribute(name);
+        if (!g.attributes.normal) g.computeVertexNormals();
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+        g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toRoot, m.matrixWorld));
+        const layout = Object.keys(g.attributes).sort().map(k => `${k}${g.attributes[k].itemSize}`).join(',');
+        const key = `${(m.material as THREE.Material).uuid}|${layout}|${m.castShadow}`;
+        let entry = groups.get(key);
+        if (!entry) groups.set(key, entry = { material: m.material as THREE.Material, geos: [], shadow: m.castShadow, meshes: [] });
+        entry.geos.push(g);
+        entry.meshes.push(m);
+    });
+    for (const { material, geos, shadow, meshes } of groups.values()) {
+        if (meshes.length < 2) continue;
+        const merged = mergeGeometries(geos);
+        if (!merged) continue;
+        for (const m of meshes) m.removeFromParent();
+        const batch = new THREE.Mesh(merged, material);
+        batch.castShadow = shadow;
+        batch.receiveShadow = true;
+        root.add(batch);
+    }
+}

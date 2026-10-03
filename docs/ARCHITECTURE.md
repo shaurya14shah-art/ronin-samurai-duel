@@ -12,14 +12,18 @@ client/src/duel/
   RivalFigure.ts        Rival body/blade posed from sim state
 client/src/world/WorldScene.ts  Still the world god object (terrain, props, audio, saves, UI glue),
                         but no combat logic
-client/src/net/NetDuel.ts  Colyseus client for one online duel: sends intent, receives snapshots
-server/src/rooms/DuelRoom.ts  Authoritative 1v1: shared sim at 60 Hz, snapshots at 30 Hz
+client/src/net/NetDuel.ts  Colyseus client for one online duel: stamped intent, snapshots, reconnect
+shared/src/combat/net.ts   sanitizeInput, InputBuffer (ordered, acked), Predictor (client prediction)
+server/src/rooms/DuelRoom.ts  Authoritative 1v1: shared sim at 60 Hz, snapshots + acks at 30 Hz
+server/src/records.ts      Win/loss per browser identity, persisted to data/records.json
+client/src/world/Architecture.ts  Procedural timber/stone kit + batchStatic
+client/src/characters/Face.ts     Sculpted head attached to the mannequin's head bone
 ```
 
 The client imports the sim through the `@ronin/combat` alias (`client/vite.config.ts`,
 `client/tsconfig.json` paths). Tests run with `--tsconfig client/tsconfig.json` so the alias resolves.
 
-## Target (sim, AI and authoritative server implemented; client prediction pending)
+## Target (implemented: sim, AI, authoritative server, client prediction)
 
 ```
 shared/src/combat/     PURE, deterministic, fixed 60 Hz tick, no DOM/Three/random

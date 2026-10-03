@@ -54,7 +54,7 @@ function leafTexture(): THREE.CanvasTexture {
 
 /** One culm, unit height: radius ~0.012 (scaled per instance), nodes every ~1/22 of height. */
 function culmGeometry(rnd: () => number): THREE.BufferGeometry {
-    const radial = 9;
+    const radial = 7;
     const nodes = 20 + Math.floor(rnd() * 6);
     const positions: number[] = [], normals: number[] = [], colors: number[] = [], index: number[] = [];
     // Rings: each internode gets a few rings, with a raised band at every node.
@@ -64,7 +64,6 @@ function culmGeometry(rnd: () => number): THREE.BufferGeometry {
         const taper = (y: number) => 0.0125 * (1 - y * 0.55);
         rings.push({ y: y0, r: taper(y0) * 1.12, tone: 0.72 });
         rings.push({ y: y0 + (y1 - y0) * 0.04, r: taper(y0) * 1.0, tone: 0.82 });
-        rings.push({ y: y0 + (y1 - y0) * 0.5, r: taper((y0 + y1) / 2) * 0.97, tone: 1 });
         rings.push({ y: y1 - (y1 - y0) * 0.06, r: taper(y1) * 1.0, tone: 0.9 });
     }
     rings.push({ y: 1, r: 0.0125 * 0.45 * 0.6, tone: 0.8 });

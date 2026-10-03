@@ -6,6 +6,13 @@
 - World map: painted from the terrain; discovery, rival records, your mark, zoom and pan.
 - Online 1v1: `DuelRoom` runs the shared sim on the server; clients send validated intent only.
   Multiplayer screen with quick match, private code and join. Removed the trusting `WorldRoom`.
+- Online: client prediction and reconciliation, open-duel list, server-kept records per browser
+  identity, reconnect. Removed `ForgeRoom`.
+- World: procedural architecture kit; rebuilt courtyard, shrine, hamlet, bridge, battlefield,
+  paddies; real bamboo; terrain paths; colliders; walkable bridge; world-space ground relief.
+- Characters: sculpted faces. Straw training targets. Primitive pilgrims removed.
+- Journal tab. Stat progression removed. ~10k lines of dead code and React removed.
+- Performance: static batching, per-clump bamboo, 30 Hz shadow refresh; `docs/PERFORMANCE.md`.
 
 ## 2026-10-03: Session 2
 - Visuals, Mesh2Motion characters, UI system, 3D forge, combat feel (see `PROJECT_STATE.md`).

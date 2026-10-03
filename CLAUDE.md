@@ -9,7 +9,7 @@ Read first: `docs/PROJECT_STATE.md` (what's true now), then `docs/ROADMAP.md`.
 
 ## Toolchain
 
-- npm workspaces: `shared/` (pure TS), `client/` (Vite 6, Three 0.170, React only for the forge),
+- npm workspaces: `shared/` (pure TS), `client/` (Vite 6, Three 0.170, no framework),
   `server/` (Colyseus 0.16, Express).
 - Tests run on the Node test runner via tsx.
 
@@ -54,9 +54,9 @@ npm run build                    # shared + client + server
 - `shared/src/combat/`: the rules (`constants.ts` is every tuning number), the AI (`ai.ts`), tests
 - `client/src/duel/`: everything that connects the sim to the browser game
 - `client/src/world/`: terrain, structures, atmosphere, saves; `WorldScene.ts` wires it all
-- `client/src/forge/`: forging minigame (parked; only blade length reaches combat)
+- `client/src/forge/`: the in-world forge session; blade length and mass reach combat
 - `docs/`: design and state. Keep `PROJECT_STATE.md` honest at the end of every session
 
 ## Status
 
-Roadmap steps 0–2 done, 3–4 built but awaiting a hand-played duel. See `docs/PROJECT_STATE.md`.
+Roadmap steps 0–2 done; 3–4 and online 1v1 built but awaiting hand-played duels. See `docs/PROJECT_STATE.md`.

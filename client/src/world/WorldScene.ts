@@ -32,7 +32,7 @@ import { soundEngine } from '../audio/SoundEngine';
 import { freshJourney, loadJourney, storeJourney, restoreResources, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
 import { bambooClumps, plantBamboo } from './Bamboo';
-import { architecturePalette, building, stoneLantern, timber, torii, setArchitectureNight } from './Architecture';
+import { architecturePalette, batchStatic, building, stoneLantern, timber, torii, setArchitectureNight } from './Architecture';
 
 
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
@@ -431,6 +431,10 @@ export class WorldScene {
         if (this.renderer) {
             this.renderer.shadowMap.enabled = true;
             this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            // The shadow pass is the costliest part of a frame (docs/PERFORMANCE.md); it is
+            // refreshed every other frame (30 Hz), see update().
+            this.renderer.shadowMap.autoUpdate = false;
+            this.renderer.shadowMap.needsUpdate = true;
             this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
             this.renderer.toneMappingExposure = EXPOSURE;
             this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -529,9 +533,12 @@ export class WorldScene {
         this.scene.add(arena);
 
         // The gate onto the mountain road.
+        // Built pieces of the courtyard, merged into a few draw calls once placed.
+        const built = new THREE.Group();
+        this.scene.add(built);
         const gate = torii(6, 5.4);
         gate.group.position.set(0, 0, -12);
-        this.scene.add(gate.group);
+        built.add(gate.group);
         this.addColliders(gate.colliders, gate.group);
 
         // The forge shelter: open on every side, a tiled roof whose ridge runs north–south.
@@ -540,7 +547,7 @@ export class WorldScene {
             front: 'open', back: 'open', left: 'open', right: 'open', roof: 'tile', veranda: 0, overhang: 0.9,
         });
         shelter.group.rotation.y = Math.PI / 2;
-        this.scene.add(shelter.group);
+        built.add(shelter.group);
         this.addColliders(shelter.colliders, shelter.group);
         // The hearth's raised stone base; Smithy lays the coals, fire and tools.
         this.scene.add(timber(architecturePalette().stone, 1.2, 0.6, 1.2, 2.5, 0.3, -1.4));
@@ -551,10 +558,11 @@ export class WorldScene {
                 const lantern = stoneLantern(1.75);
                 lantern.position.set(x, 0, z);
                 lantern.rotation.y = x * 0.3 + z;
-                this.scene.add(lantern);
+                built.add(lantern);
                 this.staticColliders.push({ x, z, radius: 0.3 });
             }
         }
+        batchStatic(built);
 
         const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), stone, 64);
         stones.name = 'ring-stones';
@@ -608,10 +616,13 @@ export class WorldScene {
             const radius = 40 + (i * 23 % 60);
             clumps.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, radius: 2.5 + (i % 3), count: 9 + (i % 4) * 3 });
         }
-        const stems = bambooClumps(clumps, (x, z) => this.terrain.sampleHeight(x, z),
-            (x, z) => !isMeadow(x, z) && !nearRoute(x, z, 2.2) && Math.hypot(x - site.x, z - site.z) > 5.5 && Math.hypot(x, z) > 18
-                && !LANDMARKS.some(l => l.id !== 'bamboo' && Math.hypot(x - l.x, z - l.z) < 14));
-        this.scene.add(plantBamboo(stems));
+        const allow = (x: number, z: number) => !isMeadow(x, z) && !nearRoute(x, z, 2.2) && Math.hypot(x - site.x, z - site.z) > 5.5 && Math.hypot(x, z) > 18
+            && !LANDMARKS.some(l => l.id !== 'bamboo' && Math.hypot(x - l.x, z - l.z) < 14);
+        // One instanced set per clump, so clumps out of view are culled whole.
+        clumps.forEach((clump, i) => {
+            const stems = bambooClumps([clump], (x, z) => this.terrain.sampleHeight(x, z), allow, 5 + i);
+            if (stems.length) this.scene.add(plantBamboo(stems));
+        });
         const grove: { x: number; y: number; z: number; height: number }[] = [];
         for (let i = 0; i < 40; i++) {
             const angle = i * 2.399963;
@@ -719,7 +730,10 @@ export class WorldScene {
         this.interactableForge.handleInput(inputSystem);
     }
 
+    private shadowFrame = 0;
+
     public update(dt: number): void {
+        if (this.renderer && (++this.shadowFrame & 1) === 0) this.renderer.shadowMap.needsUpdate = true;
         if (!this.isInitialized) return;
         if (this.titleMode) { this.updateTitle(Math.min(dt, 0.05)); return; }
         this.hud.update();

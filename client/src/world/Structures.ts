@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Terrain } from './Terrain';
-import { archBridge, architecturePalette, building, paperLantern, post, stoneLantern, timber, torii, type Collider } from './Architecture';
+import { archBridge, architecturePalette, batchStatic, building, paperLantern, post, stoneLantern, timber, torii, type Collider } from './Architecture';
 
 type Batch = { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; matrices: THREE.Matrix4[]; shadow: boolean };
 
@@ -119,6 +119,8 @@ export class Structures {
             }
         }
         this.batches.clear();
+        // Every timber, roof and lantern merged per material: a few draw calls per place.
+        for (const group of [...this.root.children]) batchStatic(group, [this.bellPivot]);
         this.scene.add(this.root);
     }
 

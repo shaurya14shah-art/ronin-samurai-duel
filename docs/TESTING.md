@@ -21,9 +21,22 @@ manually via `__RONIN_DEBUG__.scene.update(1/60)` when the tab is throttled.
 
 - `shared/src/combat/net.test.ts` (in `npm test`): input sanitizing, rate limit and one-shot cap,
   and no teleport through hostile input.
-- `npm run test:net`: needs `npm run dev:server`. Two colyseus.js clients join one DuelRoom.
-  The server must resolve an intent-only cut, ignore claimed damage and position, and both
-  clients must agree on vitality.
+- `net.test.ts` also covers stamped inputs and acks, backlog trimming that never drops a cut,
+  and prediction: on a delayed link the predicted fighter equals the server's, tick for tick,
+  and a server correction is snapped to and replayed over.
+- `server/src/records.test.ts`: identities must be UUIDs, results persist, no self-farming.
+- `npm run test:net`: needs `npm run dev:server`. The server must list a waiting public duel
+  (and not a private one), resolve an intent-only cut, ignore claimed damage and position, keep
+  both clients in agreement, give a dropped player their seat back, and record the result.
 - `node tools/two-player.mjs <outdir>`: needs both the client (:3000) and the server (:2567).
   Two headless browsers go through the real UI (host, code, join, enter the ring), and one
-  cuts the other. Screenshots are written to `<outdir>`.
+  cuts the other. Screenshots are written to `<outdir>`. With `--lag 120`, player A runs with
+  added latency and the run checks that A's fighter moves before the server's copy does and
+  settles exactly on it.
+
+## Tools
+
+- `tools/bench-sim.ts`, `tools/bench-frame.mjs`: see `docs/PERFORMANCE.md`.
+- `tools/face-closeup.mjs <png> [angle]`: a close-up of a rival's face through photo mode.
+- `client/src/world/Journal.test.ts`, `JourneySave.test.ts`: the journal log, and old saves
+  migrating without levels or skill points.
