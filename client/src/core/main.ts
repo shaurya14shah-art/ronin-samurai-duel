@@ -18,6 +18,7 @@ import { settings } from '../ui/Settings';
 import { TitleScreen, PauseScreen, DeathScreen } from '../ui/Screens';
 import { CharacterScreen } from '../ui/CharacterScreen';
 import { SettingsScreen } from '../ui/SettingsScreen';
+import { FrameBench, showBench } from './FrameBench';
 import { CharacterPortrait } from '../ui/CharacterPortrait';
 
 class Game {
@@ -252,11 +253,36 @@ class Game {
             await this.world.init();
             this.portrait = new CharacterPortrait(document.getElementById('hud-portrait')!, { fps: 24 });
             this.title.ready();
-            this.renderer.setAnimationLoop(() => this.frame());
+            if (new URLSearchParams(location.search).has('bench')) this.startBench();
+            this.renderer.setAnimationLoop(() => {
+                const t0 = performance.now();
+                this.bench?.begin(t0);
+                this.frame();
+                this.bench?.end(performance.now() - t0);
+            });
         } catch (error) {
             console.error(error);
             this.title.failed('The world could not load. Reload the page and check that WebGL is enabled.');
         }
+    }
+
+    private bench: FrameBench | null = null;
+
+    /** `?bench`: walk the five benchmark places and record the real loop (docs/PERFORMANCE.md). */
+    private startBench(): void {
+        this.begin();
+        const gl = this.renderer.getContext() as WebGL2RenderingContext;
+        const ctl = this.world.getController();
+        this.bench = new FrameBench(gl, spot => {
+            ctl.object.position.set(spot.x, ctl.object.position.y, spot.z);
+            (ctl as unknown as { yaw: number }).yaw = spot.yaw;
+            ctl.object.rotation.y = spot.yaw;
+        }, rows => {
+            const gpu = !!gl.getExtension('EXT_disjoint_timer_query_webgl2');
+            (window as unknown as { __RONIN_BENCH__: unknown }).__RONIN_BENCH__ = { rows, gpu, dpr: window.devicePixelRatio, ua: navigator.userAgent };
+            console.table(rows.map(r => ({ place: r.name, frame: r.interval.median, frame95: r.interval.p95, cpu: r.cpu.median, gpu: r.gpu?.median ?? null })));
+            showBench(rows, gpu);
+        });
     }
 
     private frame(): void {

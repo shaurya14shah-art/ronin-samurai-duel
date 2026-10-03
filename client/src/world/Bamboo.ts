@@ -184,9 +184,12 @@ export function plantBamboo(stems: BambooStem[]): THREE.Group {
             leaves.setColorAt(i, color.setHSL(0.22 + ((i * 0.37) % 1) * 0.04, 0.3, 0.55 + ((i * 0.71) % 1) * 0.15));
         });
         for (const mesh of [culms, leaves]) {
-            mesh.castShadow = mesh.receiveShadow = true;
+            mesh.receiveShadow = true;
             mesh.computeBoundingSphere();
         }
+        // Culms cast shadows; the alpha-cut leaf cards don't. Measured in a real browser at
+        // 1080p, their shadow pass held the grove just over the frame budget (docs/PERFORMANCE.md).
+        culms.castShadow = true;
         group.add(culms, leaves);
     });
     return group;
