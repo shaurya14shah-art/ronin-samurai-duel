@@ -8,14 +8,15 @@ import { PlayerStats } from './PlayerStats';
 const epsilon = 1e-8;
 const WALK_CAP = 4.0;
 const SPRINT_CAP = 6.6;
-const STEP_CAP = 4.5;
-const STEP_DURATION = 0.18;
+const DASH_DISTANCE = FirstPersonController.DASH_DISTANCE;
 const STEP_COST = 15;
 const STEP_COOLDOWN = 0.7;
 
 function setup(hz: number, sampler: GroundSampler = () => 0, cameraBody = false) {
     const keys = new Set<string>();
+    const pressed = new Set<string>();
     const input = {
+        wasPressed: (code: string) => pressed.has(code),
         mouseDelta: new THREE.Vector2(),
         isPointerLocked: true,
         isMouseDown: false,
@@ -37,10 +38,12 @@ function setup(hz: number, sampler: GroundSampler = () => 0, cameraBody = false)
         stepPhase: number;
     };
     const tick = (frames = 1) => {
-        for (let i = 0; i < frames; i++) controller.update(1 / hz, input);
+        for (let i = 0; i < frames; i++) { controller.update(1 / hz, input); pressed.clear(); }
     };
+    /** A key goes down (and counts as pressed for the next frame). */
+    const press = (code: string) => { keys.add(code); pressed.add(code); };
     tick();
-    return { controller, body, camera, keys, input, state, tick };
+    return { controller, body, camera, keys, input, state, tick, press };
 }
 
 for (const hz of [30, 60, 120]) {
@@ -79,10 +82,10 @@ for (const hz of [30, 60, 120]) {
         assert.ok(Math.abs(e.state.velocity.length() - WALK_CAP) < 0.1);
     });
 
-    test(`Space never jumps and bobbing remains at ${hz} Hz`, () => {
+    test(`Space dashes but never jumps, and bobbing remains at ${hz} Hz`, () => {
         const e = setup(hz, () => 0, true);
         e.controller.stats = new PlayerStats();
-        e.keys.add('Space');
+        e.press('Space');
         e.keys.add('KeyW');
         let bobbed = false;
         for (let i = 0; i < hz; i++) {
@@ -91,69 +94,73 @@ for (const hz of [30, 60, 120]) {
             assert.ok(Math.abs(e.body.position.y - e.state.currentBobOffset - e.controller.playerHeight) < 0.06);
             bobbed ||= Math.abs(e.state.currentBobOffset) > 0.01;
         }
-        assert.equal(e.controller.stats.currentStamina, e.controller.stats.maxStamina);
+        assert.ok(e.controller.stats.currentStamina < e.controller.stats.maxStamina, 'Space is the dash');
         assert.ok(bobbed);
     });
 
-    test(`movement without Shift never steps at ${hz} Hz`, () => {
-        const e = setup(hz);
-        e.controller.stats = new PlayerStats();
-        e.keys.add('KeyW');
-        e.tick();
-        e.keys.clear();
-        e.tick();
-        e.keys.add('KeyW');
-        const start = e.body.position.clone();
-        for (let i = 0; i < Math.ceil(0.2 * hz); i++) {
-            e.tick();
-            assert.ok(e.state.velocity.length() <= WALK_CAP + epsilon);
+    test(`W walks where the camera looks, S away, D to the right at ${hz} Hz`, () => {
+        for (const yaw of [0, 0.9, -2.3]) {
+            for (const [key, sign, axis] of [['KeyW', 1, 'ahead'], ['KeyS', -1, 'ahead'], ['KeyD', 1, 'right'], ['KeyA', -1, 'right']] as const) {
+                const e = setup(hz);
+                (e.controller as unknown as { yaw: number }).yaw = yaw;
+                e.keys.add(key);
+                e.tick(hz / 2);
+                const view = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, yaw, 0));
+                const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, yaw, 0));
+                const moved = e.body.position.clone().setY(0);
+                const along = moved.dot(axis === 'ahead' ? view : right);
+                assert.ok(along * sign > 0.5, `${key} at yaw ${yaw}: ${along.toFixed(2)} m along ${axis}`);
+            }
         }
-        assert.ok(e.body.position.distanceTo(start) <= WALK_CAP * 0.2 + epsilon);
-        assert.equal(e.controller.stats.currentStamina, e.controller.stats.maxStamina);
-        assert.equal(e.state.stepPhase, 0);
     });
 
-    test(`Shift step has bounded duration, distance and stamina cost at ${hz} Hz`, () => {
+    test(`walking and sprinting never dash at ${hz} Hz`, () => {
         const e = setup(hz);
         e.controller.stats = new PlayerStats();
-        e.controller.stats.currentStamina = STEP_COST;
-        e.keys.add('KeyW');
-        e.keys.add('ShiftRight');
-        const start = e.body.position.clone();
-        e.tick();
-        assert.ok(e.state.stepPhase > 0);
-        e.keys.clear();
-        while (e.state.stepPhase > 0) {
-            assert.ok(e.state.velocity.length() <= STEP_CAP + epsilon);
-            e.tick();
-        }
-        assert.equal(e.controller.stats.currentStamina, 0);
-        assert.ok(Math.abs(e.body.position.distanceTo(start) - STEP_DURATION * STEP_CAP) < STEP_DURATION * STEP_CAP * 0.15);
-        const end = e.body.position.clone();
-        e.tick(hz);
-        assert.ok(e.body.position.distanceTo(end) < epsilon);
-    });
-
-    test(`held Shift respects the step cooldown at ${hz} Hz`, () => {
-        const e = setup(hz);
-        const costs: { time: number; cost: number }[] = [];
-        let time = 0;
-        e.controller.stats = { drainStamina: (cost: number) => {
-            costs.push({ time, cost });
-            return true;
-        } } as PlayerStats;
         e.keys.add('KeyW');
         e.keys.add('ShiftLeft');
-        for (let i = 0; i < hz * 2; i++) {
-            time = i / hz;
+        for (let i = 0; i < hz; i++) {
             e.tick();
+            assert.equal(e.state.stepPhase, 0);
             assert.ok(e.state.velocity.length() <= SPRINT_CAP + epsilon);
         }
-        const steps = costs.filter(entry => entry.cost === STEP_COST);
-        assert.equal(steps.length, 3);
-        for (let i = 1; i < steps.length; i++) {
-            assert.ok(steps[i].time - steps[i - 1].time >= STEP_COOLDOWN - epsilon);
+    });
+
+    test(`a dash covers its distance, costs its stamina, then plants at ${hz} Hz`, () => {
+        for (const [keys, sign] of [[['KeyQ', 'KeyW'], 1], [['Space'], -1]] as const) {
+            const e = setup(hz);
+            e.controller.stats = new PlayerStats();
+            e.controller.stats.currentStamina = STEP_COST;
+            for (const k of keys) e.press(k);
+            const start = e.body.position.clone();
+            e.tick();
+            assert.ok(e.state.stepPhase > 0, 'dash started');
+            e.keys.clear();
+            while (e.state.stepPhase > 0) e.tick();
+            assert.equal(e.controller.stats.currentStamina, 0);
+            const view = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, e.controller.getYaw(), 0));
+            const along = e.body.position.clone().sub(start).dot(view);
+            assert.ok(Math.abs(along - sign * DASH_DISTANCE) < 0.05, `dashed ${along.toFixed(2)} m (Space alone steps back)`);
+            const end = e.body.position.clone();
+            e.tick(hz);
+            assert.ok(e.body.position.distanceTo(end) < epsilon, 'planted, no slide');
         }
+    });
+
+    test(`one dash per press; a press inside the cooldown is refused at ${hz} Hz`, () => {
+        const e = setup(hz);
+        const costs: number[] = [];
+        let time = 0;
+        e.controller.stats = { drainStamina: (cost: number) => { if (cost === STEP_COST) costs.push(time); return true; } } as PlayerStats;
+        e.keys.add('KeyW');
+        e.press('KeyQ');
+        for (let i = 0; i < hz * 2; i++) { time = i / hz; e.tick(); }
+        assert.equal(costs.length, 1, 'holding Q dashes once');
+        e.press('KeyQ'); time = 2; e.tick();
+        assert.equal(costs.length, 2, 'a new press dashes again');
+        e.press('KeyQ'); time += 1 / hz; e.tick();
+        assert.equal(costs.length, 2, 'not inside the cooldown');
+        assert.ok(STEP_COOLDOWN > 0);
     });
 
     test(`grounding follows a walkable slope at ${hz} Hz`, () => {
@@ -169,7 +176,7 @@ for (const hz of [30, 60, 120]) {
     });
 
     test(`movementScale slows walking, sprinting and steps at ${hz} Hz`, () => {
-        for (const mode of ['walk', 'sprint', 'step']) {
+        for (const mode of ['walk', 'sprint']) {
             const normal = setup(hz);
             const slowed = setup(hz);
             slowed.controller.movementScale = 0.25;
@@ -178,7 +185,7 @@ for (const hz of [30, 60, 120]) {
                 if (mode !== 'walk') {
                     e.keys.add('ShiftLeft');
                     e.controller.stats = new PlayerStats();
-                    e.controller.stats.currentStamina = mode === 'step' ? STEP_COST + 3 : 10;
+                    e.controller.stats.currentStamina = 10;
                 }
                 e.tick();
             }

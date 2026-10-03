@@ -78,16 +78,13 @@ export class FirstPersonController {
         const swinging = this.swinging;
         const guardLock = this.guarding || swinging;
 
-        const dashKey = input.isKeyPressed('KeyQ');
+        // Dash: Q or Space. A short burst in the direction of the held keys; standing still, a
+        // step back out of reach. Shift is only a sprint.
+        // One dash per press, however short the tap.
+        const dashKey = input.wasPressed('KeyQ') || input.wasPressed('Space');
         if (dashKey && this.stepPhase <= 0 && this.stepCooldown <= 0 && this.isGrounded && scale > 0 && !guardLock) {
-            const moveDir = movement.lengthSq() > 0 ? movement.clone().normalize().applyEuler(euler) : undefined;
-            this.dash(moveDir);
-        } else if (this.stepPhase <= 0 && this.stepCooldown <= 0 && this.isGrounded && shifting && movement.lengthSq() > 0 && scale > 0 && !guardLock) {
-            if (this.stats?.drainStamina(this.stepStaminaCost)) {
-                this.stepPhase = 1;
-                this.stepCooldown = this.stepCooldownDuration;
-                this.stepDirection.copy(movement).normalize().applyEuler(euler);
-            }
+            const local = movement.lengthSq() > 0 ? movement.clone().normalize() : new THREE.Vector3(0, 0, 1);
+            this.dash(local.applyEuler(euler));
         }
 
         // Internal speed caps (4.0 walk, 6.6 sprint) - matches original behavior for test compatibility
@@ -101,7 +98,8 @@ export class FirstPersonController {
         if (this.guarding) speed *= 0.55;
         if (this.sheathed) speed *= 1.08;
 
-        const wish = new THREE.Vector3().addScaledVector(this.forward(), movement.z).addScaledVector(this.right(), movement.x);
+        // movement.z is -1 for W (three.js: -z is ahead), so ahead is forward() × -movement.z.
+        const wish = new THREE.Vector3().addScaledVector(this.forward(), -movement.z).addScaledVector(this.right(), movement.x);
         if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(speed * scale);
 
         if (this.plantNext) {
@@ -125,12 +123,14 @@ export class FirstPersonController {
         if (speedNow > cap) { this.velocity.x *= cap / speedNow; this.velocity.z *= cap / speedNow; }
 
         if (this.stepPhase > 0) {
-            const stepDt = Math.min(dt, 0.18);
-            const distance = Math.min(this.stepSpeed * scale * stepDt, this.maxStepDistance);
-            const maxStepSpeed = Math.min(this.stepSpeed, shifting ? this.runSpeed : this.walkSpeed);
-            this.velocity.x = this.stepDirection.x * Math.min(distance, maxStepSpeed * stepDt) / dt;
-            this.velocity.z = this.stepDirection.z * Math.min(distance, maxStepSpeed * stepDt) / dt;
-            this.stepPhase = Math.max(0, this.stepPhase - dt / 0.18);
+            // A dash covers DASH_DISTANCE over DASH_TIME, eased: fast off the mark, settling at the end.
+            const before = 1 - this.stepPhase;
+            this.stepPhase = Math.max(0, this.stepPhase - dt / FirstPersonController.DASH_TIME);
+            const after = 1 - this.stepPhase;
+            const ease = (t: number) => 1 - (1 - t) * (1 - t);
+            const travelled = (ease(after) - ease(before)) * FirstPersonController.DASH_DISTANCE * scale;
+            this.velocity.x = this.stepDirection.x * travelled / dt;
+            this.velocity.z = this.stepDirection.z * travelled / dt;
             // A step ends planted, not sliding: momentum is dropped on the next update.
             if (this.stepPhase === 0) this.plantNext = true;
         }
@@ -240,8 +240,8 @@ export class FirstPersonController {
     private stridePhase: number = 0;
     private readonly stepDuration: number = 0.18;
     private readonly stepCooldownDuration: number = 0.7;
-    private readonly stepSpeed: number = 4.5;
-    private readonly maxStepDistance: number = 1.6;
+    static readonly DASH_DISTANCE = 2.4;
+    static readonly DASH_TIME = 0.2;
     private stepDirection: THREE.Vector3 = new THREE.Vector3();
     private plantNext = false;
     private readonly stepStaminaCost: number = 15;

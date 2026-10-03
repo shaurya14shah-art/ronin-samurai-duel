@@ -98,7 +98,7 @@ press. It needs the attacker within ±50° of facing, but no line. Then:
 - Late, within 0.10 s after the window: treated as a poor-quality block.
 - Whiffed parry (nothing arrived): a 0.45 s recovery with no guard. **That is the risk.**
 
-**Footwork (Q / Space + direction) [sim].** A 0.22 s step: forward 0.7 m, back 0.95 m, side 0.85 m.
+**Footwork (Q / Space + direction) [sim].** A 0.22 s dash: forward 1.3 m, back 1.6 m, side 1.0 m (a sidestep beats a committed thrust, not a horizontal cut). Outside a duel the same keys dash 2.4 m.
 It costs 10 stamina, and each step within 1.2 s of the previous one costs ×1.5 (no step-spam).
 You can't step during windup after the commit point or during active.
 

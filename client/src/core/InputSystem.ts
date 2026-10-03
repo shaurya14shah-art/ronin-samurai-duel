@@ -70,7 +70,15 @@ export class InputSystem {
         }
     }
 
+    /** Keys pressed since the last frame: a tap that went down and up between frames still counts. */
+    private pressed = new Set<string>();
+
+    public wasPressed(code: string): boolean {
+        return this.pressed.has(code);
+    }
+
     public postUpdate(): void {
+        this.pressed.clear();
         this.isMouseJustPressed = false;
         this.isMouseJustReleased = false;
         this.mouseDelta.set(0, 0);
@@ -192,6 +200,7 @@ export class InputSystem {
         }
         if (event.repeat) return;
         this.keys.set(event.code, true);
+        this.pressed.add(event.code);
         this.keyHoldDurations.set(event.code, 0);
         this.emit('keydown', event.code);
     }
