@@ -92,6 +92,8 @@ export class DuelDirector {
     public ownsPlayer = false;
     /** A rival has noticed the player and the duel begins (name, epithet). */
     public onEngage?: (name: string, title: string) => void;
+    /** The player prevailed: the duel's aftermath. */
+    public onRivalFalls?: (name: string, title: string) => void;
     private firstSync = new Set<string>();
 
     constructor(
@@ -310,6 +312,7 @@ export class DuelDirector {
             case 'death': {
                 const site = this.sites.find(s => s.id === e.a);
                 if (site) {
+                    this.onRivalFalls?.(site.rivalName, site.title ?? '');
                     site.record.falls += 1;
                     site.record.defeatedUntil = this.worldTime + DORMANT_FOR;
                     this.concludeEncounter(site, false);

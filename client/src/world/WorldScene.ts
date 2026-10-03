@@ -113,6 +113,11 @@ export class WorldScene {
         settings.watch('screenShake', shake);
         settings.watch('reducedMotion', shake);
         settings.watch('masterVolume', v => this.setAudioVolume(v));
+        this.director.onRivalFalls = name => {
+            // Aftermath: silence first, then a quiet line. No banner, no numbers.
+            uiState.cinematic(4.5);
+            window.setTimeout(() => this.hud.showReveal('Duel complete', `${name} does not rise.`, '', 3.2), 1500);
+        };
         this.director.onEngage = (name, title) => {
             uiState.cinematic(3.2);
             this.hud.showReveal(name, title, 'A swordsman waits', 3);

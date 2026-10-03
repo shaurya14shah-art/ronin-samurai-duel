@@ -1,65 +1,73 @@
 # Project State
 
-_Last updated: 2026-10-02 (end of session 1: audit → shared sim → AI → client rewire)_
+_Last updated: 2026-10-03 (session 2: visuals, characters, UI system, forge, combat feel)_
 
-This file is the source of truth for what works. Older notes were moved to `docs/archive/`.
-They describe the removed combat system and overstate what worked then.
-
-## Verified now
+## Verified this session
 
 | Check | Result |
 |---|---|
-| `npm test` | **79/79 pass**: 20 sim rule tests, 4 AI tests, 5 player-input tests, plus walker, terrain, soundscape and forge |
-| `npm run build` | **passes** (shared → client `tsc` + `vite build` → server) |
-| In-browser (before the legacy code was deleted, same director code) | Rival waits sheathed in standoff, draws only after the player draws, closes distance, lands Wind Step and horizontal cuts. Player vitality falls; death dialog appears |
+| `npm test` | **80/80 pass** (25 sim/AI, plus input, walker, terrain, soundscape, forge) |
+| `npm run build` | passes |
+| Headless visual checks (`node tools/shot.mjs <png> --js …`) | title, play HUD, duel, pause, character, settings, death, every forge step, all captured and inspected |
 
-**Not yet verified in a browser:** the player's own cuts, guard and parry against the live rival,
-and the build after the final cleanup commit. The preview pane was closed mid-session, and it
-throttles rendering to ~1 fps when hidden. The same behaviours are covered headlessly by the sim
-and input tests, but someone still needs to **play a duel by hand**: that's the first job next session.
+`tools/shot.mjs` drives the running dev server in headless Chromium (Metal/ANGLE). Use it for
+visual verification: the desktop preview pane stops presenting frames when hidden.
 
-## What works
+## What changed in session 2
 
-- **Deterministic duel sim** (`shared/src/combat`). Every rule in `COMBAT_DESIGN.md` marked
-  **[sim]** is implemented and has a test: geometric sweep hits, blade-contact zones from
-  distance, guard lines, timed parry (risk on whiff), clashes, interrupts, feints with escalating
-  cost, footwork, stamina/posture/composure, deterministic wounds, five stances, draw-cut, first
-  strike, Wind Step. Same inputs give the same state hash, and snapshot/restore replays exactly.
-- **AI** (`shared/src/combat/ai.ts`). Uses only delayed observation, with five personalities.
-  It learns per-line success, feint and parry habits within a fight and across encounters, with
-  decayed memory, and changes approach on encounter 4. A 25-pairing AI-vs-AI soak finishes duels
-  in 5–84 s with no stuck phases.
-- **Client on the sim.** `client/src/duel/`: DuelDirector, PlayerIntent, PlayerSword, RivalFigure.
-  The five landmark rivals and two training dummies are sim fighters. Rival memory persists in
-  `localStorage` (`ronin.rivalMinds.v1`).
-- **Removed:** random crits, random wounds, damage numbers, XP from kills, stance/technique/wound
-  HUD panels, the key-hint bar, the legacy `CombatSystem`/`CollisionSystem`/`SwordPhysics`/`AdaptiveRival`.
-- **Fixed from the audit:** the parry timer that could never succeed and block-as-perfect-parry
-  (both gone with the rewrite), the overwritten walker velocity (it now accelerates and
-  decelerates), the menu click becoming a swing, the nonexistent `isDrawn` read, `npm run build`.
+- **Screen specks gone.** The stars were drawn with depth testing off, so they showed over
+  everything. They're now depth-tested soft sprites. Square leaf and firefly points were removed.
+- **First-person sword.** `FirstPersonRig` replaces `WeaponModel` for the player. The katana is
+  held forward in a two-hand grip with wrist-hung forearms. The arc follows the sim. Draw and
+  sheathe go from the left hip, and the saya and hakama are visible when looking down.
+- **Characters.** `characters/Swordsman` is the Mesh2Motion CC0 body and clips, dressed with
+  generated skinned cloth shells (kimono, obi, hakama, tabi), a kasa and a katana. Legs and body
+  come from clips; the arms are solved with IK onto the sim-posed blade. All five rivals use it,
+  and so does the player's portrait.
+- **World.** Physical sky. PBR ground (ambientCG). Needle-card cedars, a following wind grass
+  field and a ridged mountain range. Poly Haven rocks and meadows.
+- **Rendering fixes.**
+  - Bloom smeared HDR infinities into a black frame; a clamp pass now sits before bloom.
+  - The grade used a reversed `smoothstep`; fixed, and chromatic aberration is gone.
+  - Removed the old night dome and a world-spanning mud plane.
+  - Shadow bias added.
+  - OutputPass now tone-maps the frame.
+- **UI system** (`client/src/ui`):
+  - Theme tokens and fonts.
+  - `UIState` as the single visibility authority.
+  - HUD: thin vitality and stamina lines, a composure ensō, the objective, a duel strip,
+    contextual prompts, brush reveals and the top-right figure.
+  - Screens: title over the live world, pause, death, character (gear from the inventory,
+    stances, techniques, rival journal), and settings bound to real systems.
+  - The duel intro and aftermath reveals.
+- **Forge.** In-world 3D (`world/Smithy`, `forge/ForgeSession`) with CC0 Quaternius props. Five
+  steps: steel, form, fire (timed quench), fittings, finish. Output is a real forged weapon,
+  carried and equipped. The old React "Emberhold" overlay is no longer mounted (its code remains
+  in `forge/glm`).
+- **Combat.**
+  - Forged blade mass shapes the swing (`massFactor`, tested).
+  - Rivals hold one step out and step in to cut (in-game neutral distance 2.0–2.6 m, was 1.5 m).
+  - Footwork in guard is a little quicker.
+  - Early duels show the core controls for their first seconds.
 
-## Known gaps and debt (honest list)
+## Known gaps (honest)
 
-- **Forge stats are mostly ignored.** Only blade length reaches the sim. Weight, balance, speed and
-  parry window from the forge used to tune the old system. They need a principled mapping into
-  `buildAttack` (e.g. mass → windup/force).
-- **Skill tree, XP, levels and sword schools still exist in the UI and saves.** They no longer
-  touch combat. Removal or replacement is pending (decision D4).
-- **First-person blade motion is canned keyframes** (`WeaponModel` swing tracks) timed to sim
-  phases. It doesn't trace the sim's actual arc, and the guard line maps onto the nearest stance
-  pose (left and right share one). Readability of the *player's own* guard line is weak.
-- **Rival figure is primitive geometry** with hand-placed poses. It's legible, but nowhere near the
-  animation bar in the directive.
-- **Inside duel space the sim owns the player's position.** Prop colliders are ignored there, and
-  the walker's terrain grounding only sets height.
-- **Multiplayer: none yet.** The sim is ready for it (deterministic, snapshot/restore, input-only
-  interface). The server `WorldRoom` still trusts client positions and grants stats for client
-  "actions". That has to be replaced, not extended.
-- Post-processing cost is unmeasured. `docs/PERFORMANCE.md` doesn't exist yet.
+- **No one has hand-played a duel with real mouse and keyboard yet.** Every check so far is
+  scripted or headless. The next session should play one.
+- The mannequin's face is featureless under the kasa. That's visible on the character screen.
+- **Not built (deliberately absent from menus):** world map, multiplayer, photo mode. The journal
+  exists only as the Rivals tab.
+- Courtyard and landmark buildings (`Structures.ts`) are still box primitives. Bamboo is still
+  6-sided cylinders.
+- Weather comes from the save, so the title can be foggy instead of golden.
+- A ground normal map rendered black on the chunked terrain, so it isn't used; the root cause
+  wasn't found.
+- Multiplayer server still the old trusting `WorldRoom` (unchanged).
+- Skill tree, XP and schools remain in saves but have no UI and no effect on combat.
 
 ## Next priorities
 
-1. Play-test a full duel by hand, then tune timings by feel (the constants are all in `shared/src/combat/constants.ts`).
-2. First-person presentation of guard line and attack arc (roadmap step 5).
-3. Networked 1v1 with server-authoritative sim (roadmap step 6). Replace `WorldRoom`.
-4. Decide what the forge feeds into the sim, and retire stat progression.
+1. Hand-play duels and tune against the feel (`shared/src/combat/constants.ts`).
+2. Replace box architecture (shrine, tea house, torii) with modelled structures.
+3. Map and journal screens, once there is a world worth mapping.
+4. Networked 1v1 (roadmap step 6).
