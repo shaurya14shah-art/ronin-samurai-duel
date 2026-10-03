@@ -4,7 +4,6 @@ import type { Terrain } from './Terrain';
 export type Weather = 'clear' | 'fog' | 'rain' | 'wind';
 type WeatherWeights = Record<Weather, number>;
 type LightState = { color: THREE.Color; intensity: number; position: THREE.Vector3 };
-type Walker = { position: THREE.Vector3; heading: number; route: number[]; target: number; pause: number; speed: number };
 
 export class Atmosphere {
     public static readonly DAY_LENGTH = 2400;
@@ -22,15 +21,9 @@ export class Atmosphere {
     private readonly rain: THREE.Points;
     private readonly moon: THREE.Mesh;
     private readonly rainSpeeds = new Float32Array(1400);
-    private readonly bodies: THREE.InstancedMesh;
-    private readonly robes: THREE.InstancedMesh;
-    private readonly heads: THREE.InstancedMesh;
-    private readonly hats: THREE.InstancedMesh;
     private readonly birdLines: THREE.LineSegments;
     private readonly smoke: THREE.InstancedMesh;
     private readonly fires: THREE.InstancedMesh;
-    private readonly walkers: Walker[] = [];
-    private readonly landmarks = [new THREE.Vector2(-74, 9), new THREE.Vector2(55, -51), new THREE.Vector2(70, 14), new THREE.Vector2(0, 78), new THREE.Vector2(0, -70)];
     private readonly smokeSites = [new THREE.Vector3(6, 0, 66), new THREE.Vector3(-8, 0, 74), new THREE.Vector3(58, 0, -52)];
     private readonly sunState: LightState = { color: new THREE.Color(), intensity: 0, position: new THREE.Vector3() };
     private readonly moonState: LightState = { color: new THREE.Color(0x8ea6cc), intensity: 0, position: new THREE.Vector3() };
@@ -83,18 +76,6 @@ export class Atmosphere {
         this.rain = new THREE.Points(this.positions(rainPositions), this.rainMaterial);
         this.rain.frustumCulled = false;
         this.root.add(this.rain);
-        const kimono = this.material(new THREE.MeshStandardMaterial({ color: 0x2c2926, roughness: 1 }));
-        const skin = this.material(new THREE.MeshStandardMaterial({ color: 0xb79b7e, roughness: 0.9 }));
-        const straw = this.material(new THREE.MeshStandardMaterial({ color: 0x775a39, roughness: 1 }));
-        this.bodies = this.instances(new THREE.CapsuleGeometry(0.24, 0.5, 4, 8), kimono, 8);
-        this.robes = this.instances(new THREE.ConeGeometry(0.33, 0.8, 8), kimono, 8);
-        this.heads = this.instances(new THREE.SphereGeometry(0.15, 8, 6), skin, 8);
-        this.hats = this.instances(new THREE.ConeGeometry(0.35, 0.14, 10), straw, 5);
-        for (let i = 0; i < 5; i++) {
-            const route = [i, (i + 1) % 5, (i + 3) % 5];
-            const start = this.landmarks[i];
-            this.walkers.push({ position: new THREE.Vector3(start.x, terrain.sampleHeight(start.x, start.y), start.y), heading: 0, route, target: 1, pause: i * 1.4, speed: 1.1 + i * 0.13 });
-        }
         const birdMaterial = this.material(new THREE.LineBasicMaterial({ color: 0x28251f }));
         this.birdLines = new THREE.LineSegments(this.positions(new Float32Array(6 * 4 * 3)), birdMaterial);
         this.birdLines.frustumCulled = false;
@@ -243,56 +224,6 @@ export class Atmosphere {
         positions[i * 3 + 2] = Math.sin(angle) * radius;
     }
 
-    private updatePeople(dt: number): void {
-        for (let i = 0; i < 8; i++) {
-            let x: number, y: number, z: number, heading = 0, bow = 0;
-            if (i < 5) {
-                const walker = this.walkers[i];
-                const target = this.landmarks[walker.route[walker.target]];
-                const dx = target.x - walker.position.x, dz = target.y - walker.position.z;
-                const distance = Math.hypot(dx, dz);
-                const travelDt = Math.max(0, dt - walker.pause);
-                walker.pause = Math.max(0, walker.pause - dt);
-                if (travelDt > 0 && distance > 0.01) {
-                    const step = Math.min(distance, walker.speed * travelDt);
-                    walker.position.x += dx / distance * step;
-                    walker.position.z += dz / distance * step;
-                    walker.heading = Math.atan2(dx, dz);
-                    if (step >= distance) {
-                        walker.pause = 4 + i;
-                        walker.target = (walker.target + 1) % walker.route.length;
-                    }
-                }
-                walker.position.y = this.terrain.sampleHeight(walker.position.x, walker.position.z);
-                ({ x, y, z } = walker.position);
-                heading = walker.heading;
-                bow = walker.pause > 0 ? 0 : Math.sin(this.elapsed * 6 + i) * 0.025;
-            } else {
-                x = -70 + (i - 6) * 2.4;
-                z = 12 + (i % 2);
-                y = this.terrain.sampleHeight(x, z);
-                const phase = (this.elapsed + i * 2.1) % 12;
-                bow = phase < 6 ? Math.sin(phase / 6 * Math.PI) ** 2 * 0.55 : 0;
-                heading = Math.PI;
-            }
-            const leanX = Math.sin(heading) * Math.sin(bow);
-            const leanZ = Math.cos(heading) * Math.sin(bow);
-            this.transform.scale.set(1, 1, 1);
-            this.transform.rotation.set(bow, heading, 0, 'YXZ');
-            this.transform.position.set(x + leanX * 0.35, y + 1.02, z + leanZ * 0.35);
-            this.setMatrix(this.bodies, i);
-            this.transform.rotation.set(0, heading, 0);
-            this.transform.position.set(x, y + 0.4, z);
-            this.setMatrix(this.robes, i);
-            this.transform.position.set(x + leanX * 0.85, y + 0.7 + Math.cos(bow) * 0.88, z + leanZ * 0.85);
-            this.setMatrix(this.heads, i);
-            if (i < 5) {
-                this.transform.position.y += 0.17;
-                this.setMatrix(this.hats, i);
-            }
-        }
-    }
-
     public update(dt: number, playerPos: THREE.Vector3): void {
         if (this.disposed || !Number.isFinite(dt) || dt < 0) return;
         this.elapsed += dt;
@@ -329,7 +260,6 @@ export class Atmosphere {
             }
             this.rain.geometry.attributes.position.needsUpdate = true;
         }
-        this.updatePeople(dt);
         const birdPositions = this.birdLines.geometry.attributes.position as THREE.BufferAttribute;
         for (let i = 0; i < 6; i++) {
             const flock = Math.floor(i / 3);
@@ -366,7 +296,6 @@ export class Atmosphere {
         for (const material of this.materials) material.dispose();
         this.geometries.clear();
         this.materials.clear();
-        this.walkers.length = 0;
         this.root.clear();
     }
 }

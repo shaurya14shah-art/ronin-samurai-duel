@@ -169,41 +169,6 @@ export function makeGroundMaps(seed = 7): GroundMaps {
   return { map, rough, normal };
 }
 
-/** bamboo culm: vertical inky streaks + pale node rings */
-export function makeBambooTexture(): THREE.Texture {
-  if (typeof document === 'undefined') return new THREE.Texture();
-
-  const W = 128,
-    H = 512;
-  const { c, ctx } = canvas2d(W);
-  c.height = H;
-  const rand = mulberry(3);
-  ctx.fillStyle = '#1e2820';
-  ctx.fillRect(0, 0, W, H);
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * W;
-    const w = 1 + rand() * 2.5;
-    ctx.fillStyle = `rgba(${25 + rand() * 30},${35 + rand() * 40},${20 + rand() * 25},${0.08 + rand() * 0.18})`;
-    ctx.fillRect(x, rand() * H, w, 20 + rand() * 120);
-  }
-  const g = ctx.createLinearGradient(0, 0, W, 0);
-  g.addColorStop(0, 'rgba(0,0,0,0.65)');
-  g.addColorStop(0.35, 'rgba(255,255,255,0.06)');
-  g.addColorStop(0.62, 'rgba(255,255,255,0.02)');
-  g.addColorStop(1, 'rgba(0,0,0,0.7)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  for (let y = 0; y < H; y += H / 6) {
-    ctx.fillStyle = 'rgba(160,170,140,0.35)';
-    ctx.fillRect(0, y, W, 4);
-    ctx.fillStyle = 'rgba(15,20,12,0.6)';
-    ctx.fillRect(0, y + 4, W, 7);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
 
 /** woven cloth for hakama / kimono */
 export function makeClothTexture(base: string, dark: string): THREE.Texture {

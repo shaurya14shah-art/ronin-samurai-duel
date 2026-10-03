@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Terrain } from './Terrain';
+import { archBridge, architecturePalette, building, paperLantern, post, stoneLantern, timber, torii, type Collider } from './Architecture';
 
 type Batch = { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; matrices: THREE.Matrix4[]; shadow: boolean };
 
@@ -17,6 +18,13 @@ export class Structures {
     private elapsed = 0;
     private bellTime = 4;
     private built = false;
+    private pendingColliders: { frame: THREE.Object3D; list: Collider[] }[] = [];
+    /** World-space colliders for posts, walls and lanterns (filled by build()). */
+    readonly colliders: Collider[] = [];
+    /** Walkable surfaces above the terrain (the bridge deck): world (x, z) → height, or null. */
+    private decks: ((x: number, z: number) => number | null)[] = [];
+    /** Ground that is water or built on, where grass must not grow. */
+    private covered: ((x: number, z: number) => boolean)[] = [];
     private disposed = false;
 
     constructor(private scene: THREE.Scene, private terrain: Terrain) {}
@@ -65,6 +73,14 @@ export class Structures {
         batch.matrices.push(this.transform.matrix.clone());
     }
 
+    /** Add kit pieces to an anchor; their colliders become world-space after build. */
+    private place(group: THREE.Group, object: THREE.Object3D, colliders: Collider[] = [], x = 0, y = 0, z = 0, yaw = 0): void {
+        object.position.set(x, y, z);
+        object.rotation.y = yaw;
+        group.add(object);
+        if (colliders.length) this.pendingColliders.push({ frame: object, list: colliders });
+    }
+
     private ground(group: THREE.Group, x: number, z: number): number {
         return this.terrain.sampleHeight(group.position.x + x, group.position.z + z) - group.position.y;
     }
@@ -81,9 +97,16 @@ export class Structures {
         this.buildHamlet(wood, roof, warm);
         this.buildBattlefield(wood, stone, moss);
         this.buildBridge(stone, moss);
-        this.buildBamboo();
         this.buildPaths();
         this.root.updateMatrixWorld(true);
+        const v = new THREE.Vector3();
+        for (const { frame, list } of this.pendingColliders) {
+            for (const c of list) {
+                v.set(c.x, 0, c.z).applyMatrix4(frame.matrixWorld);
+                this.colliders.push({ x: v.x, z: v.z, radius: c.radius });
+            }
+        }
+        this.pendingColliders = [];
         for (const [group, batches] of this.batches) {
             for (const batch of batches.values()) {
                 const mesh = new THREE.InstancedMesh(batch.geometry, batch.material, batch.matrices.length);
@@ -99,122 +122,153 @@ export class Structures {
         this.scene.add(this.root);
     }
 
-    private buildShrine(wood: THREE.MeshStandardMaterial, roof: THREE.MeshStandardMaterial, stone: THREE.MeshStandardMaterial, moss: THREE.MeshStandardMaterial, warm: THREE.MeshStandardMaterial): void {
+    private buildShrine(_wood: THREE.MeshStandardMaterial, _roof: THREE.MeshStandardMaterial, _stone: THREE.MeshStandardMaterial, moss: THREE.MeshStandardMaterial, _warm: THREE.MeshStandardMaterial): void {
+        const p = architecturePalette();
         const hall = this.anchor(-70, 6);
-        const red = this.material(0x9c4934, { roughness: 0.85 });
-        for (let i = 0; i < 3; i++) this.part(hall, stone, 0, 0.25 + i * 0.45, 0, 10 - i, 0.5, 8 - i);
-        for (const x of [-2.5, 2.5]) {
-            for (const z of [-2, 2]) this.part(hall, wood, x, 3, z, 0.28, 3.4, 0.28);
-        }
-        this.part(hall, wood, 0, 2.65, -2, 5, 2.7, 0.16);
-        this.part(hall, wood, -2.5, 2.65, 0, 0.16, 2.7, 4);
-        this.part(hall, wood, 2.5, 2.65, 0, 0.16, 2.7, 4);
-        this.part(hall, wood, 0, 4.5, 2, 5.5, 0.3, 0.3);
-        for (let layer = 0; layer < 3; layer++) {
-            for (const side of [-1, 1]) {
-                this.part(hall, roof, side * (2.1 - layer * 0.65), 4.7 + layer * 0.36, 0, 2.6 - layer * 0.4, 0.18, 5.4 - layer * 0.2, 0, 0, -side * (0.12 + layer * 0.09));
-            }
-        }
-        this.part(hall, roof, 0, 5.65, 0, 0.4, 0.2, 5.3);
+        // Three cut-stone tiers, then the bell hall on top: walled on three sides, open to the steps.
+        for (let i = 0; i < 3; i++) hall.add(timber(p.stone, 10 - i, 0.46, 8 - i, 0, 0.23 + i * 0.45, 0));
+        const floor = 1.36;
+        const hallBody = building({
+            width: 5, depth: 4, baysX: 2, baysZ: 2, floor: 0, wall: 3.2,
+            front: 'open', back: 'plaster', left: 'boards', right: 'boards', roof: 'tile', veranda: 0, overhang: 1.1, shrine: true,
+        });
+        this.place(hall, hallBody.group, hallBody.colliders, 0, floor, 0);
+        // The beam the bell hangs from.
+        hall.add(timber(p.darkWood, 5.2, 0.2, 0.22, 0, floor + 3.05, 1.2));
         const grounds = this.anchor(-70, 6, false);
         for (let i = 0; i < 5; i++) {
             const z = 4 + i * 0.8;
             const bottom = this.ground(grounds, 0, z) - 0.15;
             const top = Math.max(bottom + 0.2, 1.3 - i * 0.24);
-            this.part(grounds, stone, 0, (bottom + top) / 2, z, 3.6, top - bottom, 0.86);
+            grounds.add(timber(p.stone, 3.6, top - bottom, 0.86, 0, (bottom + top) / 2, z));
             if (i % 3 === 0) this.part(grounds, moss, -1, top + 0.015, z, 0.65, 0.025, 0.4, 0, 0.1, 0, this.box, false);
         }
-        const gate = this.anchor(-70, -2);
-        for (const x of [-2.4, 2.4]) {
-            const h = this.ground(gate, x, 0);
-            this.part(gate, stone, x, h + 0.18, 0, 0.6, 0.36, 0.6);
-            this.part(gate, red, x, h + 2.4, 0, 0.32, 4.8, 0.32);
+        // The approach: road, torii, lanterns, the rival's ground, the steps, the hall.
+        const gate = this.anchor(-70, 21);
+        const t = torii(4.8, 5.2);
+        this.place(gate, t.group, t.colliders, 0, this.ground(gate, 0, 0), 0);
+        for (const [x, z] of [[-3.8, 8], [3.8, 8], [-3.2, 13.6], [3.2, 13.6]]) {
+            const lantern = stoneLantern(1.8);
+            this.place(grounds, lantern, [{ x: 0, z: 0, radius: 0.3 }], x, this.ground(grounds, x, z), z, this.rand(x, z, 9) * 3);
         }
-        this.part(gate, red, 0, 4, 0, 5.4, 0.26, 0.32);
-        this.part(gate, red, 0, 4.85, 0, 6.2, 0.3, 0.5);
-        this.part(gate, roof, 0, 5.1, 0, 6.7, 0.16, 0.7);
-        for (const [x, z] of [[-4, 3], [5, -3]]) {
-            const h = this.ground(grounds, x, z);
-            const tilt = (this.rand(x, z, 30) - 0.5) * 0.08;
-            this.part(grounds, stone, x, h + 0.5, z, 0.35, 1, 0.35, tilt);
-            this.part(grounds, stone, x, h + 1.1, z, 0.7, 0.16, 0.7, tilt);
-            this.part(grounds, warm, x, h + 1.35, z, 0.28, 0.32, 0.28, tilt, 0, 0, this.box, false);
-            this.part(grounds, stone, x, h + 1.6, z, 0.8, 0.16, 0.8, tilt);
-        }
-        this.bellPivot.position.set(0, 4.3, 1.2);
+        this.bellPivot.position.set(0, floor + 2.95, 1.2);
         const bronze = this.material(0x6f5a30, { roughness: 0.5, metalness: 0.6 });
-        const bell = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(0.4, 0.55, 0.8, 12, 1, true)), bronze);
+        const bell = new THREE.Mesh(this.geometry(new THREE.CylinderGeometry(0.4, 0.55, 0.8, 24, 1, true)), bronze);
         bell.position.y = -0.55;
-        const rim = new THREE.Mesh(this.geometry(new THREE.TorusGeometry(0.55, 0.055, 6, 16)), bronze);
+        const rim = new THREE.Mesh(this.geometry(new THREE.TorusGeometry(0.55, 0.055, 8, 24)), bronze);
         rim.rotation.x = Math.PI / 2;
         rim.position.y = -0.95;
-        this.bellPivot.add(bell, rim);
+        const crown = new THREE.Mesh(this.geometry(new THREE.SphereGeometry(0.4, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2)), bronze);
+        crown.position.y = -0.15;
+        this.bellPivot.add(bell, rim, crown);
         hall.add(this.bellPivot);
-        for (const mesh of [bell, rim]) this.casters.push({ mesh, center: hall.position.clone() });
+        for (const mesh of [bell, rim, crown]) this.casters.push({ mesh, center: hall.position.clone() });
     }
 
-    private buildHamlet(wood: THREE.MeshStandardMaterial, roof: THREE.MeshStandardMaterial, warm: THREE.MeshStandardMaterial): void {
+    private buildHamlet(_wood: THREE.MeshStandardMaterial, _roof: THREE.MeshStandardMaterial, _warm: THREE.MeshStandardMaterial): void {
+        const p = architecturePalette();
+        // Two farmhouses (minka) with steep thatch, raised floors, shoji onto the road side.
         for (const [cx, cz, small] of [[55, -55, 0], [63, -49, 1]]) {
             const house = this.anchor(cx, cz);
-            const w = small ? 2 : 3.5;
-            const d = small ? 1.5 : 2.5;
-            this.part(house, wood, 0, 0.2, 0, w * 2 + 0.5, 0.4, d * 2 + 0.5);
-            for (const x of [-w, 0, w]) {
-                for (const z of [-d, d]) this.part(house, wood, x, 1.9, z, 0.24, 3.4, 0.24);
-            }
-            for (const z of [-d, d]) this.part(house, wood, 0, 3.5, z, w * 2 + 0.5, 0.25, 0.3);
-            this.part(house, wood, 0, 1.8, -d, w * 2, 2.8, 0.12);
-            for (const x of [-w, w]) this.part(house, wood, x, 1.8, 0, 0.12, 2.8, d * 2);
-            for (const side of [-1, 1]) {
-                this.part(house, roof, side * w * 0.5, 3.95, 0, w + 1, 0.18, d * 2 + 1, 0, 0, -side * 0.28);
-            }
-            this.part(house, roof, small ? -0.7 : 0, 4.52, 0, small ? 1.5 : 2, 0.16, d * 2 + 1.2, small ? 0.04 : 0);
-            if (small) this.part(house, roof, 1.4, 0.5, 2, 0.8, 0.12, 1.3, 0.15, 0.3, 0.2);
-            for (const x of [-w * 0.55, w * 0.55]) this.part(house, warm, x, 1.9, -d - 0.08, w * 0.55, 1.3, 0.045);
+            const b = building(small
+                ? { width: 4, depth: 3, baysX: 2, baysZ: 2, floor: 0.4, wall: 2.3, front: ['boards', 'shoji'], back: 'boards', left: 'plaster', right: 'boards', roof: 'thatch', veranda: 0, overhang: 0.6 }
+                : { width: 7, depth: 5, baysX: 4, baysZ: 2, floor: 0.5, wall: 2.5, front: ['shoji', 'shoji', 'shoji', 'boards'], back: ['plaster', 'boards', 'boards', 'plaster'], left: 'boards', right: 'plaster', roof: 'thatch', veranda: 0.9, overhang: 0.7 });
+            this.place(house, b.group, b.colliders, 0, 0, 0);
             if (!small) {
-                this.part(house, wood, 0, 3.2, d + 0.7, w * 2 + 1, 0.035, 0.035);
+                // A string of paper lanterns along the eave, sagging between two poles.
+                const z = 2.5 + 0.9 + 0.55;
+                for (const x of [-3.7, 3.7]) house.add(timber(p.darkWood, 0.08, 3.1, 0.08, x, 1.55, z));
                 for (let i = 0; i < 12; i++) {
                     const x = -3.4 + i * 0.62;
                     const sag = Math.sin(i / 11 * Math.PI) * 0.35;
-                    this.part(house, wood, x, 3.05 - sag / 2, d + 0.7, 0.025, 0.3 + sag, 0.025);
-                    this.part(house, warm, x, 2.75 - sag, d + 0.7, 0.22, 0.32, 0.22, 0, 0, (this.rand(cx, i, 4) - 0.5) * 0.08);
+                    house.add(timber(p.black, 0.015, 0.25, 0.015, x, 2.95 - sag, z));
+                    const l = paperLantern(0.13);
+                    l.position.set(x, 2.68 - sag, z);
+                    house.add(l);
                 }
             }
         }
+        // Terraced paddies: earthen bunds, still water, young rice in rows.
         const fields = this.anchor(48, -48, false);
-        const earth = this.material(0x5f4b33);
-        this.water = this.material(0x5a7d6a, { roughness: 0.15, metalness: 0.1, emissive: 0x24402f, emissiveIntensity: 0.12 });
+        const rice = riceClump();
+        const shoots: THREE.Matrix4[] = [];
+        const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), t = new THREE.Vector3();
         for (let i = 0; i < 4; i++) {
             const x = -i * 4.5, z = i * 4;
             const bottom = this.ground(fields, x, z) - 0.1;
             const top = bottom + 0.5 + i * 0.25;
-            this.part(fields, earth, x, (bottom + top) / 2, z, 8.2, top - bottom, 3.8, 0, (this.rand(x, z, 7) - 0.5) * 0.04);
-            this.part(fields, this.water, x, top + 0.025, z, 7.7, 0.05, 3.25, 0, 0, 0, this.box, false);
+            const yaw = (this.rand(x, z, 7) - 0.5) * 0.04;
+            const terrace = timber(p.earth, 8.2, top - bottom, 3.8, x, (bottom + top) / 2, z);
+            terrace.rotation.y = yaw;
+            fields.add(terrace);
+            const pool = new THREE.Mesh(this.geometry(new THREE.PlaneGeometry(7.7, 3.25)), p.water);
+            pool.rotation.set(-Math.PI / 2, 0, yaw);
+            pool.position.set(x, top + 0.02, z);
+            fields.add(pool);
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 24; c++) {
+                    const px = x - 3.6 + c * 0.31 + (this.rand(c, r, i) - 0.5) * 0.06, pz = z - 1.45 + r * 0.36 + (this.rand(r, c, i) - 0.5) * 0.06;
+                    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.rand(px, pz, 3) * 6.28);
+                    const h = 0.32 + this.rand(px, pz, 4) * 0.12;
+                    shoots.push(m.compose(t.set(px, top, pz), q, sc.set(h, h, h)).clone());
+                }
+            }
         }
+        this.covered.push((x, z) => {
+            for (let i = 0; i < 4; i++) {
+                if (Math.abs(x - (fields.position.x - i * 4.5)) < 4.3 && Math.abs(z - (fields.position.z + i * 4)) < 2.1) return true;
+            }
+            return false;
+        });
+        const field = new THREE.InstancedMesh(rice.geometry, rice.material, shoots.length);
+        shoots.forEach((mat, i) => field.setMatrixAt(i, mat));
+        field.receiveShadow = true;
+        field.computeBoundingSphere();
+        fields.add(field);
     }
 
     private buildBattlefield(wood: THREE.MeshStandardMaterial, stone: THREE.MeshStandardMaterial, moss: THREE.MeshStandardMaterial): void {
         const field = this.anchor(0, 78, false);
         const rust = this.material(0x5d5348, { roughness: 1 });
-        const cloth = this.material(0x6e4438);
+        const cloth = this.material(0x8a6a4a, { side: THREE.DoubleSide, alphaTest: 0.5, roughness: 1 });
+        cloth.alphaMap = frayMask();
+        const p = architecturePalette();
+        const blade = abandonedBlade(rust);
+        const banner = bannerCloth(cloth);
         for (let i = 0; i < 12; i++) {
             const x = (this.rand(0, 78, i + 1) - 0.5) * 24;
             const z = (this.rand(0, 78, i + 20) - 0.5) * 24;
             const h = this.ground(field, x, z);
-            const tilt = (this.rand(x, z, 1) - 0.5) * 0.32;
-            const height = 1.2 + this.rand(x, z, 2) * 0.4;
-            this.part(field, rust, x, h + height / 2 - 0.1, z, 0.065, height, 0.025, tilt, i, tilt);
-            this.part(field, rust, x - Math.sin(tilt) * height * 0.4, h + height * 0.8, z, 0.28, 0.055, 0.07, tilt, i, tilt);
+            const o = new THREE.Group();
+            for (const part of blade) o.add(new THREE.Mesh(part.geometry, part.material));
+            // Driven into the earth at an angle, a hand-span of steel buried.
+            o.rotation.set((this.rand(x, z, 1) - 0.5) * 0.5, this.rand(x, z, 5) * 6.28, (this.rand(x, z, 6) - 0.5) * 0.5);
+            o.position.set(x, h - 0.15, z);
+            o.traverse(c => { (c as THREE.Mesh).castShadow = true; });
+            field.add(o);
         }
         for (let i = 0; i < 6; i++) {
             const x = (this.rand(0, 78, i + 40) - 0.5) * 26;
             const z = (this.rand(0, 78, i + 50) - 0.5) * 26;
             const h = this.ground(field, x, z);
-            const height = 1 + this.rand(x, z, 3) * 1.8;
-            const tilt = (this.rand(x, z, 4) - 0.5) * 0.3;
-            this.part(field, wood, x, h + height / 2, z, 0.08, height, 0.08, tilt, 0, tilt);
-            this.part(field, wood, x + 0.6, h + 0.1, z + 0.5, 0.08, 1.1, 0.08, 1.48, i, tilt);
-            this.part(field, cloth, x + 0.3, h + height - 0.4, z, 0.55, 0.6, 0.025, tilt, i * 0.3, tilt);
+            const height = 3.2 + this.rand(x, z, 3) * 1.2;
+            const tilt = (this.rand(x, z, 4) - 0.5) * 0.16;
+            // A nobori: pole, crossbar at the top, cloth hanging from both.
+            const n = new THREE.Group();
+            n.add(post(p.darkWood, 0.035, height, 0, 0, 0.9));
+            n.add(timber(p.darkWood, 0.6, 0.03, 0.03, 0.3, height - 0.08, 0));
+            const c = new THREE.Mesh(banner, cloth);
+            c.position.set(0.3, height - 0.1, 0.01);
+            c.castShadow = true;
+            n.add(c);
+            n.position.set(x, h - 0.2, z);
+            n.rotation.set(tilt, this.rand(x, z, 8) * 6.28, tilt * 0.6);
+            field.add(n);
+            // The broken pole of another, fallen beside it.
+            const fallen = post(p.darkWood, 0.035, 1.6, 0, 0, 1);
+            fallen.rotation.set(Math.PI / 2 - 0.08, 0, i);
+            fallen.position.set(x + 0.7, h + 0.04, z + 0.5);
+            field.add(fallen);
         }
         for (let i = 0; i < 9; i++) {
             const x = (this.rand(0, 78, i + 60) - 0.5) * 26;
@@ -229,66 +283,105 @@ export class Structures {
         }
     }
 
-    private buildBridge(stone: THREE.MeshStandardMaterial, moss: THREE.MeshStandardMaterial): void {
-        const bridge = this.anchor(70, 10, false);
-        const bed = this.material(0x766a53);
-        for (let i = -4; i <= 4; i++) {
-            const z = i * 3;
-            const h = this.ground(bridge, 0, z);
-            this.part(bridge, bed, 0, h + 0.015, z, 3.5, 0.03, 3.1, 0, 0, 0, this.box, false);
-            for (const side of [-1, 1]) this.part(bridge, stone, side * 1.8, this.ground(bridge, side * 1.8, z) + 0.15, z, 0.5, 0.3, 0.7, 0.04, i, 0.04, this.stoneShape);
-        }
-        for (const i of [-1, 0, 1]) {
-            const x = i * 3;
-            const h = this.ground(bridge, x, 0);
-            const y = h + (i === 0 ? 1.55 : 0.9);
-            const tilt = -i * 0.34;
-            this.part(bridge, stone, x, y, 0, 3.2, 0.35, 3.4, 0, 0, tilt);
-            for (const z of [-1.55, 1.55]) {
-                this.part(bridge, stone, x, y + 0.55, z, 0.18, 1.1, 0.18, 0.02);
-                this.part(bridge, stone, x, y + 1.1, z, 3.2, 0.14, 0.18, 0, 0, tilt);
+    private buildBridge(_stone: THREE.MeshStandardMaterial, _moss: THREE.MeshStandardMaterial): void {
+        const p = architecturePalette();
+        const at = this.anchor(70, 10, false);
+        // The stream: a ribbon of still water along z, banks lined with stones.
+        const pos: number[] = [], idx: number[] = [];
+        const n = 40, half = 1.7;
+        for (let i = 0; i <= n; i++) {
+            const z = -18 + (36 * i) / n;
+            const wiggle = Math.sin(z * 0.23) * 0.9;
+            const w = half + Math.sin(z * 0.61) * 0.25;
+            for (const side of [-1, 1]) {
+                const x = wiggle + side * w;
+                pos.push(x, this.ground(at, x, z) + 0.03, z);
             }
-            if (i !== 0) this.part(bridge, stone, x, h + 0.3, 0, 0.8, 0.6, 3);
-            if (i === 0) this.part(bridge, moss, x, y + 0.195, 0.7, 0.65, 0.03, 0.55, 0, 0.2, 0, this.box, false);
+            if (i > 0) { const o = (i - 1) * 2; idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+            for (const side of [-1, 1]) {
+                if ((i + (side > 0 ? 1 : 0)) % 2) continue;
+                const x = wiggle + side * (w + 0.15);
+                const size = 0.25 + this.rand(x, z, 11) * 0.3;
+                this.part(at, p.stone, x, this.ground(at, x, z) + size * 0.25, z, size, size * 0.55, size * 1.2, this.rand(x, z, 12), this.rand(x, z, 13) * 6, 0, this.stoneShape);
+            }
         }
+        this.covered.push((x, z) => {
+            const lz = z - at.position.z, lx = x - at.position.x;
+            return Math.abs(lz) < 18 && Math.abs(lx - Math.sin(lz * 0.23) * 0.9) < half + 0.6;
+        });
+        const water = this.geometry(new THREE.BufferGeometry());
+        water.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        water.setIndex(idx);
+        water.computeVertexNormals();
+        const surface = new THREE.Mesh(water, p.water);
+        surface.receiveShadow = true;
+        at.add(surface);
+        // The arch, crossing the stream along x.
+        const bridge = archBridge(11, 3, 1.3);
+        const base = this.ground(at, 0, 0);
+        this.place(at, bridge.group, bridge.colliders, 0, base, 0);
+        this.decks.push((x, z) => {
+            const lx = x - at.position.x, lz = z - at.position.z;
+            if (Math.abs(lz) > 1.35) return null;
+            const h = bridge.deckHeight(lx);
+            return h === null ? null : at.position.y + base + h;
+        });
     }
 
-    private buildBamboo(): void {
-        const grove = this.anchor(0, -76, false);
-        const bamboo = this.material(0x505738);
-        const leaves = this.material(0x465236);
-        const cylinder = this.geometry(new THREE.CylinderGeometry(0.1, 0.14, 1, 5));
-        const crown = this.geometry(new THREE.IcosahedronGeometry(1, 0));
-        for (let i = 0; i < 64; i++) {
-            const angle = i * 2.399963;
-            const radius = 3 + this.rand(0, -76, i) * 11;
-            const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
-            const h = this.ground(grove, x, z);
-            const height = 7 + this.rand(x, z, 3) * 6;
-            const tilt = (this.rand(x, z, 4) - 0.5) * 0.08;
-            this.part(grove, bamboo, x, h + height / 2, z, 1, height, 1, tilt, angle, tilt, cylinder);
-            this.part(grove, leaves, x, h + height - 0.6, z, 1.3, 0.65, 1.6, tilt, angle, tilt, crown);
-        }
+    /** True where the ground is water or built over (no grass there). */
+    public occupied(x: number, z: number): boolean {
+        return this.covered.some(f => f(x, z));
+    }
+
+    /** Height of a walkable built surface at (x, z), if one is there. */
+    public walkHeight(x: number, z: number): number | null {
+        for (const d of this.decks) { const h = d(x, z); if (h !== null) return h; }
+        return null;
     }
 
     private buildPaths(): void {
-        const path = this.anchor(0, 0, false);
-        const dirt = this.material(0x8a7355);
-        const routes = ROUTES;
-        for (const route of routes) {
+        // Each route is a ribbon of worn earth laid on the terrain, its edges ragged where grass
+        // creeps in. The earth texture tiles in world space (uv1); the edge mask follows the strip (uv).
+        const dirt = new THREE.TextureLoader().load('/textures/dirt/color.jpg');
+        dirt.colorSpace = THREE.SRGBColorSpace;
+        dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping;
+        dirt.channel = 1;
+        dirt.anisotropy = 8;
+        const mask = pathMask();
+        const material = this.material(0xb59b78, { map: dirt, alphaMap: mask, alphaTest: 0.5, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 });
+        for (const route of ROUTES) {
+            const pts: THREE.Vector2[] = [];
             for (let j = 1; j < route.length; j++) {
                 const [ax, az] = route[j - 1], [bx, bz] = route[j];
-                const length = Math.hypot(bx - ax, bz - az);
-                const count = Math.ceil(length / 4);
-                for (let i = 0; i < count; i++) {
-                    const t = (i + 0.5) / count;
-                    const x = THREE.MathUtils.lerp(ax, bx, t), z = THREE.MathUtils.lerp(az, bz, t);
-                    const half = 0.5 / count;
-                    const a = this.terrain.sampleHeight(THREE.MathUtils.lerp(ax, bx, t - half), THREE.MathUtils.lerp(az, bz, t - half));
-                    const b = this.terrain.sampleHeight(THREE.MathUtils.lerp(ax, bx, t + half), THREE.MathUtils.lerp(az, bz, t + half));
-                    this.part(path, dirt, x, this.terrain.sampleHeight(x, z) + 0.02, z, 2.4, 0.035, length / count + 0.15, -Math.atan2(b - a, length / count), Math.atan2(bx - ax, bz - az), 0, this.box, false);
-                }
+                const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.7));
+                for (let i = j === 1 ? 0 : 1; i <= n; i++) pts.push(new THREE.Vector2(ax + (bx - ax) * i / n, az + (bz - az) * i / n));
             }
+            // Round the corners a little.
+            for (let pass = 0; pass < 3; pass++) for (let i = 1; i < pts.length - 1; i++) pts[i].lerpVectors(pts[i], pts[i - 1].clone().add(pts[i + 1]).multiplyScalar(0.5), 0.5);
+            const pos: number[] = [], uv: number[] = [], uv1: number[] = [], idx: number[] = [];
+            let along = 0;
+            pts.forEach((p, i) => {
+                const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+                const t = next.clone().sub(prev).normalize();
+                if (i > 0) along += p.distanceTo(pts[i - 1]);
+                const half = 1.25 + Math.sin(along * 0.37) * 0.2;
+                for (const side of [-1, 1]) {
+                    const x = p.x - t.y * side * half, z = p.y + t.x * side * half;
+                    pos.push(x, this.terrain.sampleHeight(x, z) + 0.04, z);
+                    uv.push(side < 0 ? 0 : 1, along / 6);
+                    uv1.push(x / 3, z / 3);
+                }
+                if (i > 0) { const o = (i - 1) * 2; idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
+            });
+            const g = this.geometry(new THREE.BufferGeometry());
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+            g.setAttribute('uv1', new THREE.Float32BufferAttribute(uv1, 2));
+            g.setIndex(idx);
+            g.computeVertexNormals();
+            const mesh = new THREE.Mesh(g, material);
+            mesh.receiveShadow = true;
+            this.root.add(mesh);
         }
     }
 
@@ -332,5 +425,103 @@ export class Structures {
     }
 }
 
+/** A curved blade with its guard and grip (unit-ish, ~1 m), pointing down -y from the grip. */
+function abandonedBlade(rust: THREE.Material): { geometry: THREE.BufferGeometry; material: THREE.Material }[] {
+    const shape = new THREE.Shape();
+    // Edge and back follow a gentle curve; the tip is a short kissaki.
+    const L = 0.72, w = 0.03, curve = (t: number) => 0.035 * t * t;
+    shape.moveTo(0, 0);
+    for (let i = 0; i <= 16; i++) { const t = i / 16; shape.lineTo(curve(t) + w * (1 - t * 0.25), -t * L); }
+    shape.lineTo(curve(1) - 0.005, -L - 0.05);
+    for (let i = 16; i >= 0; i--) { const t = i / 16; shape.lineTo(curve(t) - 0.004, -t * L); }
+    const steel = new THREE.ExtrudeGeometry(shape, { depth: 0.006, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 1 });
+    steel.translate(-0.015, 0, -0.003);
+    const tsuba = new THREE.CylinderGeometry(0.045, 0.045, 0.008, 18);
+    tsuba.rotateX(0); tsuba.translate(0, 0.005, 0);
+    const grip = new THREE.CylinderGeometry(0.016, 0.018, 0.25, 10);
+    grip.translate(0, 0.135, 0);
+    const iron = new THREE.MeshStandardMaterial({ color: 0x3a3632, roughness: 0.7, metalness: 0.5 });
+    const wrap = new THREE.MeshStandardMaterial({ color: 0x2a221c, roughness: 1 });
+    return [{ geometry: steel, material: rust }, { geometry: tsuba, material: iron }, { geometry: grip, material: wrap }];
+}
+
+/** A tall banner hanging from its crossbar, stirred into folds (top edge at y = 0, x from -0.3). */
+function bannerCloth(_m: THREE.Material): THREE.BufferGeometry {
+    const g = new THREE.PlaneGeometry(0.55, 1.9, 6, 18);
+    g.translate(0, -0.95, 0);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i);
+        p.setZ(i, Math.sin(y * 3.1 + x * 4) * 0.05 * (-y / 1.9) + Math.sin(x * 9) * 0.015);
+    }
+    g.computeVertexNormals();
+    return g;
+}
+
+/** Alpha for old cloth: a frayed, torn lower edge and a few holes. */
+function frayMask(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 256;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 64, 256);
+    g.fillStyle = '#000';
+    for (let x = 0; x < 64; x += 2) {
+        const tear = 18 + Math.abs(Math.sin(x * 0.7) * 30 + Math.sin(x * 0.23) * 40);
+        g.fillRect(x, 256 - tear, 2, tear);
+    }
+    for (let k = 0; k < 6; k++) { g.beginPath(); g.arc(10 + k * 9 % 50, 90 + k * 23, 2 + k % 3, 0, Math.PI * 2); g.fill(); }
+    return new THREE.CanvasTexture(c);
+}
+
+/** One clump of young rice: a few blades leaning out from a point (unit height). */
+function riceClump(): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
+    const pos: number[] = [], nrm: number[] = [];
+    for (let b = 0; b < 7; b++) {
+        const a = (b / 7) * Math.PI * 2, lean = 0.12 + (b % 3) * 0.08;
+        const dx = Math.cos(a), dz = Math.sin(a), w = 0.012;
+        const tipX = dx * lean, tipZ = dz * lean;
+        // A blade: two triangles from a narrow base to a bent tip.
+        pos.push(-dz * w, 0, dx * w, dz * w, 0, -dx * w, tipX * 0.5 - dz * w * 0.6, 0.55, tipZ * 0.5 + dx * w * 0.6);
+        pos.push(dz * w, 0, -dx * w, tipX * 0.5 + dz * w * 0.6, 0.55, tipZ * 0.5 - dx * w * 0.6, tipX * 0.5 - dz * w * 0.6, 0.55, tipZ * 0.5 + dx * w * 0.6);
+        pos.push(tipX * 0.5 - dz * w * 0.6, 0.55, tipZ * 0.5 + dx * w * 0.6, tipX * 0.5 + dz * w * 0.6, 0.55, tipZ * 0.5 - dx * w * 0.6, tipX, 1, tipZ);
+        for (let k = 0; k < 9; k++) nrm.push(dx * 0.4, 0.9, dz * 0.4);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    return { geometry, material: new THREE.MeshStandardMaterial({ color: 0x7f9a4a, roughness: 0.8, side: THREE.DoubleSide }) };
+}
+
+/** Alpha mask across a path (u) and along it (v): a worn middle with ragged, grass-bitten edges. */
+function pathMask(): THREE.CanvasTexture {
+    const w = 64, h = 256;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(w, h);
+    const n = (y: number, k: number) => Math.sin(y * 0.11 + k) * 0.5 + Math.sin(y * 0.37 + k * 2.3) * 0.3 + Math.sin(y * 1.3 + k * 5.1) * 0.2;
+    for (let y = 0; y < h; y++) {
+        const left = 0.12 + n(y, 1) * 0.09, right = 0.88 + n(y, 7) * 0.09;
+        for (let x = 0; x < w; x++) {
+            const u = x / (w - 1);
+            const grain = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453 % 1;
+            const inside = u > left && u < right ? 1 : 0;
+            const edge = Math.min(u - left, right - u);
+            // Near the edge, tufts break the line.
+            const a = inside && (edge > 0.06 || Math.abs(grain) > 0.45) ? 255 : 0;
+            const i = (y * w + x) * 4;
+            img.data[i] = img.data[i + 1] = img.data[i + 2] = a; img.data[i + 3] = 255;
+        }
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapT = THREE.RepeatWrapping;
+    return t;
+}
+
 /** Worn footpaths from the courtyard (x, z waypoints). Also drawn on the map. */
-export const ROUTES: number[][][] = [[[0, -10], [-4, -26], [-38, -24], [-70, -2]], [[10, 0], [28, -3], [44, -24], [55, -51]]];
+export const ROUTES: number[][][] = [[[0, -10], [-4, -26], [-38, -24], [-52, 6], [-60, 23], [-70, 24]], [[10, 0], [28, -3], [44, -24], [55, -51]],
+    [[0, -12], [1, -34], [-2, -52], [0, -64]],
+    [[11, 3], [34, 8], [52, 6], [68, 10]],
+    [[0, 11], [3, 34], [-2, 52], [0, 70]]];

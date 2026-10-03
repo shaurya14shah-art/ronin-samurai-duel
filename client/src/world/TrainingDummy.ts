@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { architecturePalette } from './Architecture';
 
 export class TrainingDummy extends THREE.Group {
     private head: THREE.Mesh;
@@ -25,32 +26,51 @@ export class TrainingDummy extends THREE.Group {
 
     constructor() {
         super();
-        
-        // Materials
-        this.originalHeadColor = new THREE.Color(0xd2b48c); // Tan
-        this.originalBodyColor = new THREE.Color(0x8b4513); // SaddleBrown
-        
-        this.headMaterial = new THREE.MeshStandardMaterial({ color: this.originalHeadColor.getHex() });
-        this.bodyMaterial = new THREE.MeshStandardMaterial({ color: this.originalBodyColor.getHex() });
-        
-        // Body (Cylinder)
-        const bodyGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.5, 16);
-        this.body = new THREE.Mesh(bodyGeo, this.bodyMaterial);
-        this.body.position.y = 0.75;
-        this.body.castShadow = true;
-        this.body.receiveShadow = true;
-        
-        // Head (Sphere)
-        const headGeo = new THREE.SphereGeometry(0.25, 16, 16);
-        this.head = new THREE.Mesh(headGeo, this.headMaterial);
-        this.head.position.y = 1.65;
-        this.head.castShadow = true;
-        this.head.receiveShadow = true;
-        
-        this.add(this.body);
-        this.add(this.head);
+        // A straw target on a post: a thick bundle of rice straw bound with rope, a shorter
+        // bundle across it at shoulder height, standing on a squared foot.
+        const p = architecturePalette();
+        this.originalHeadColor = new THREE.Color(0xd8c392);
+        this.originalBodyColor = new THREE.Color(0xc9b07c);
+        this.headMaterial = (p.thatch as THREE.MeshStandardMaterial).clone();
+        this.headMaterial.side = THREE.FrontSide;
+        this.headMaterial.color.copy(this.originalHeadColor);
+        this.bodyMaterial = this.headMaterial.clone();
+        this.bodyMaterial.color.copy(this.originalBodyColor);
+
+        const bundle = (radius: number, length: number) => {
+            const pts: THREE.Vector2[] = [];
+            for (let i = 0; i <= 12; i++) {
+                const t = i / 12;
+                // Bulging between bindings, frayed ends slightly flared.
+                const r = radius * (0.9 + 0.1 * Math.sin(t * Math.PI * 4) ** 2 + (t < 0.05 || t > 0.95 ? 0.08 : 0));
+                pts.push(new THREE.Vector2(r, (t - 0.5) * length));
+            }
+            const g = new THREE.LatheGeometry(pts, 18);
+            const uv = g.attributes.uv;
+            for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * length);
+            return g;
+        };
+        this.body = new THREE.Mesh(bundle(0.17, 1.35), this.bodyMaterial);
+        this.body.position.y = 0.95;
+        this.head = new THREE.Mesh(bundle(0.11, 0.95), this.headMaterial);
+        this.head.rotation.z = Math.PI / 2;
+        this.head.position.y = 1.38;
+        for (const m of [this.body, this.head]) { m.castShadow = true; m.receiveShadow = true; }
+        this.add(this.body, this.head);
+        const rope = new THREE.MeshStandardMaterial({ color: 0x3a2e22, roughness: 1 });
+        for (const y of [0.4, 0.72, 1.05, 1.5]) {
+            const band = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.018, 6, 20), rope);
+            band.rotation.x = Math.PI / 2;
+            band.position.y = y;
+            this.add(band);
+        }
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.6, 10), p.darkWood);
+        post.position.y = 0.3;
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.12, 0.6), p.darkWood);
+        foot.position.y = 0.06;
+        for (const m of [post, foot]) { m.castShadow = true; m.receiveShadow = true; this.add(m); }
     }
-    
+
     public setPosition(x: number, y: number, z: number): void {
         this.position.set(x, y, z);
         this.basePosition.copy(this.position);
@@ -63,7 +83,7 @@ export class TrainingDummy extends THREE.Group {
         this.wobbleAmp = 0.42;
         this.wobbleTime = 0;
         
-        // Flash bright white then crimson
+        // A brief flare in the straw
         this.flashRed();
         
         // Apply knockback
@@ -78,10 +98,9 @@ export class TrainingDummy extends THREE.Group {
     }
     
     private flashRed(): void {
-        this.headMaterial.color.setHex(0xffffff);
-        this.bodyMaterial.color.setHex(0xff2222);
-        this.headMaterial.emissive.setHex(0xffffff);
-        this.bodyMaterial.emissive.setHex(0xdd1111);
+        // The straw takes the cut: a brief pale flare where it was struck, no colour change.
+        this.headMaterial.emissive.setHex(0x3a3020);
+        this.bodyMaterial.emissive.setHex(0x3a3020);
         this.isFlashing = true;
         this.flashTimer = 0.22;
     }
@@ -102,9 +121,9 @@ export class TrainingDummy extends THREE.Group {
         this.rotation.x = Math.PI / 2;
         this.position.y = 0.3; // Lower to ground
         
-        // Make grey
-        this.headMaterial.color.setHex(0x555555);
-        this.bodyMaterial.color.setHex(0x555555);
+        // Cut through: the straw darkens where it lies.
+        this.headMaterial.color.setHex(0x8a7a58);
+        this.bodyMaterial.color.setHex(0x8a7a58);
         this.headMaterial.emissive.setHex(0x000000);
         this.bodyMaterial.emissive.setHex(0x000000);
     }
@@ -117,9 +136,6 @@ export class TrainingDummy extends THREE.Group {
             this.flashTimer -= dt;
             if (this.flashTimer <= 0) {
                 this.resetColor();
-            } else if (this.flashTimer <= 0.11) {
-                this.headMaterial.color.setHex(0xff2222);
-                this.headMaterial.emissive.setHex(0xcc1111);
             }
         }
         

@@ -32,7 +32,8 @@ import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
 import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
-import { makeBambooTexture } from './textures';
+import { bambooClumps, plantBamboo } from './Bamboo';
+import { architecturePalette, building, stoneLantern, timber, torii, setArchitectureNight } from './Architecture';
 
 
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
@@ -104,7 +105,7 @@ export class WorldScene {
         window.addEventListener('keydown', this.onWorldKeyDown, true);
 
         const input = InputSystem.getInstance();
-        this.director = new DuelDirector(scene, camera, () => this.firstPersonController, this.playerStats, (x, z) => this.terrain.sampleHeight(x, z), input);
+        this.director = new DuelDirector(scene, camera, () => this.firstPersonController, this.playerStats, (x, z) => this.groundAt(x, z), input);
         this.hud = new Hud({
             player: () => this.director.player,
             rival: () => this.director.nearestRival(),
@@ -190,7 +191,7 @@ export class WorldScene {
         controller.stats = this.playerStats;
         controller.playerHeight = 1.7;
         controller.bobAmount = 0.035;
-        controller.groundSample = (x, z) => this.terrain.sampleHeight(x, z);
+        controller.groundSample = (x, z) => this.groundAt(x, z);
         controller.object.position.set(0, controller.playerHeight, 8);
         controller.mouseSensitivity = 0.002 * settings.get('mouseSensitivity');
         controller.shakeScale = settings.get('reducedMotion') ? 0 : settings.get('screenShake');
@@ -285,6 +286,13 @@ export class WorldScene {
 
     private resolveProps(): void {
         const player = this.firstPersonController.object.position;
+        for (const prop of this.staticColliders) {
+            const dx = player.x - prop.x, dz = player.z - prop.z;
+            const distance = Math.hypot(dx, dz), radius = prop.radius + 0.3;
+            if (distance >= radius) continue;
+            player.x = prop.x + (distance > 0.0001 ? dx / distance : 1) * radius;
+            player.z = prop.z + (distance > 0.0001 ? dz / distance : 0) * radius;
+        }
         for (const chunk of this.terrainChunks.values()) {
             for (const prop of chunk.colliders) {
                 const dx = player.x - prop.x, dz = player.z - prop.z;
@@ -426,6 +434,7 @@ export class WorldScene {
         }
         this.structures = new Structures(this.scene, this.terrain);
         this.structures.build();
+        this.staticColliders.push(...this.structures.colliders);
         this.atmosphere = new Atmosphere(this.scene, this.renderer, this.camera, this.terrain);
         this.atmosphere.setTimeOfDay(this.journey.time);
         if (this.renderer) {
@@ -484,11 +493,27 @@ export class WorldScene {
         this.scene.add(this.sky);
     }
 
+    /** Where feet rest: the terrain, or a built surface above it (the bridge deck). */
+    private groundAt(x: number, z: number): number {
+        const t = this.terrain.sampleHeight(x, z);
+        const built = this.structures?.walkHeight(x, z) ?? null;
+        return built !== null ? Math.max(t, built) : t;
+    }
+
+    /** Colliders that never unload (courtyard, shrine, hamlet), in world space. */
+    private staticColliders: { x: number; z: number; radius: number }[] = [];
+
+    private addColliders(list: { x: number; z: number; radius: number }[], frame: THREE.Object3D): void {
+        frame.updateMatrixWorld(true);
+        const v = new THREE.Vector3();
+        for (const c of list) {
+            v.set(c.x, 0, c.z).applyMatrix4(frame.matrixWorld);
+            this.staticColliders.push({ x: v.x, z: v.z, radius: c.radius });
+        }
+    }
+
     private buildCourtyard(): void {
         const sand = new THREE.MeshStandardMaterial({ color: 0xb79a70, roughness: 1 });
-        const wood = new THREE.MeshStandardMaterial({ color: 0x513623, roughness: 0.9 });
-        const vermilion = new THREE.MeshStandardMaterial({ color: 0x9c4934, roughness: 0.85 });
-        const roof = new THREE.MeshStandardMaterial({ color: 0x34352d, roughness: 0.95 });
         const stone = new THREE.MeshStandardMaterial({ color: 0x847a64, roughness: 1 });
         const box = new THREE.BoxGeometry(1, 1, 1);
         const beam = (material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
@@ -505,44 +530,37 @@ export class WorldScene {
         clearing.position.y = 0.015;
         clearing.receiveShadow = true;
         this.scene.add(clearing);
-        beam(sand, 0, 0.01, -14, 3.5, 0.04, 34).castShadow = false;
         const arena = new THREE.Mesh(new THREE.CircleGeometry(7, 40), sand);
         arena.rotation.x = -Math.PI / 2;
         arena.position.set(0, 0.04, -20);
         arena.receiveShadow = true;
         this.scene.add(arena);
 
-        for (const x of [-3, 3]) {
-            beam(vermilion, x, 2.6, -12, 0.38, 5.2, 0.38);
-            beam(stone, x, 0.18, -12, 0.7, 0.36, 0.7);
-        }
-        beam(vermilion, 0, 4.25, -12, 7, 0.28, 0.35);
-        beam(vermilion, 0, 5.2, -12, 8, 0.38, 0.6);
-        beam(roof, 0, 5.45, -12, 8.5, 0.16, 0.8);
-        beam(wood, 0, 4.7, -12, 0.5, 0.65, 0.15);
+        // The gate onto the mountain road.
+        const gate = torii(6, 5.4);
+        gate.group.position.set(0, 0, -12);
+        this.scene.add(gate.group);
+        this.addColliders(gate.colliders, gate.group);
 
-        for (const x of [-3.5, 3.5]) {
-            for (const z of [-2.5, 2.5]) beam(wood, x, 1.8, z, 0.25, 3.6, 0.25);
-            beam(wood, x, 3.45, 0, 0.3, 0.3, 6);
-        }
-        for (const z of [-2.5, 2.5]) beam(wood, 0, 3.45, z, 7.4, 0.3, 0.3);
-        for (const side of [-1, 1]) {
-            const slope = beam(roof, side * 2, 3.95, 0, 4.5, 0.18, 6.8);
-            slope.rotation.z = side * -0.24;
-        }
-        beam(wood, 0, 4.48, 0, 0.28, 0.22, 7);
+        // The forge shelter: open on every side, a tiled roof whose ridge runs north–south.
+        const shelter = building({
+            width: 5, depth: 7, baysX: 2, baysZ: 2, floor: 0, wall: 3.4,
+            front: 'open', back: 'open', left: 'open', right: 'open', roof: 'tile', veranda: 0, overhang: 0.9,
+        });
+        shelter.group.rotation.y = Math.PI / 2;
+        this.scene.add(shelter.group);
+        this.addColliders(shelter.colliders, shelter.group);
         // The hearth's raised stone base; Smithy lays the coals, fire and tools.
-        beam(stone, 2.5, 0.3, -1.4, 1.2, 0.6, 1.2);
-        const embers = new THREE.MeshStandardMaterial({ color: 0x9a3920, emissive: 0xe85c20, emissiveIntensity: 1.4 });
+        this.scene.add(timber(architecturePalette().stone, 1.2, 0.6, 1.2, 2.5, 0.3, -1.4));
         this.scene.add(new THREE.HemisphereLight(0xffd5a1, 0x725038, 2.2));
 
-        const lanternPositions = [-8, -3, 5];
-        for (const z of lanternPositions) {
+        for (const z of [-8, -3, 5]) {
             for (const x of [-3.9, 3.9]) {
-                beam(stone, x, 0.55, z, 0.35, 1.1, 0.35);
-                beam(stone, x, 1.25, z, 0.7, 0.15, 0.7);
-                beam(embers, x, 1.45, z, 0.26, 0.25, 0.26).castShadow = false;
-                beam(roof, x, 1.67, z, 0.8, 0.15, 0.8);
+                const lantern = stoneLantern(1.75);
+                lantern.position.set(x, 0, z);
+                lantern.rotation.y = x * 0.3 + z;
+                this.scene.add(lantern);
+                this.staticColliders.push({ x, z, radius: 0.3 });
             }
         }
 
@@ -582,31 +600,26 @@ export class WorldScene {
 
 
     private buildGrove(): void {
-        const bambooTex = makeBambooTexture();
-        bambooTex.repeat.set(1, 3);
-        const bambooMat = new THREE.MeshStandardMaterial({
-            map: bambooTex,
-            roughness: 0.55,
-            metalness: 0.04,
-            color: 0x9ca886,
-        });
-        const bamboo = new THREE.InstancedMesh(
-            new THREE.CylinderGeometry(0.08, 0.13, 1, 6),
-            bambooMat,
-            240
-        );
-        const transform = new THREE.Object3D();
-        for (let i = 0; i < bamboo.count; i++) {
-            const angle = i * 2.399963;
-            const radius = 32 + (i * 17 % 67);
-            const height = 9 + (i % 7);
-            transform.position.set(Math.cos(angle) * radius, height / 2, Math.sin(angle) * radius);
-            transform.rotation.set(0, angle, (i % 3 - 1) * 0.035);
-            // No bamboo in the meadows: hide those stems.
-            transform.scale.set(1, isMeadow(transform.position.x, transform.position.z) ? 0 : height, 1);
-            transform.updateMatrix();
-            bamboo.setMatrixAt(i, transform.matrix);
+        // The bamboo grove of the Whispering Bamboo, with a clearing where its rival waits and
+        // the road kept open, plus a few clumps by water and edges elsewhere.
+        const site = LANDMARKS.find(l => l.id === 'bamboo')!;
+        const nearRoute = (x: number, z: number, w: number) => ROUTES.some(r => r.some((p, j) => {
+            if (j === 0) return false;
+            const [ax, az] = r[j - 1], [bx, bz] = p;
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+            return Math.hypot(x - (ax + dx * t), z - (az + dz * t)) < w;
+        }));
+        const clumps = [{ x: site.x, z: site.z - 6, radius: 15, count: 190 }];
+        for (let i = 0; i < 14; i++) {
+            const angle = i * 2.399963 + 0.7;
+            const radius = 40 + (i * 23 % 60);
+            clumps.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, radius: 2.5 + (i % 3), count: 9 + (i % 4) * 3 });
         }
+        const stems = bambooClumps(clumps, (x, z) => this.terrain.sampleHeight(x, z),
+            (x, z) => !isMeadow(x, z) && !nearRoute(x, z, 2.2) && Math.hypot(x - site.x, z - site.z) > 5.5 && Math.hypot(x, z) > 18
+                && !LANDMARKS.some(l => l.id !== 'bamboo' && Math.hypot(x - l.x, z - l.z) < 14));
+        this.scene.add(plantBamboo(stems));
         const grove: { x: number; y: number; z: number; height: number }[] = [];
         for (let i = 0; i < 40; i++) {
             const angle = i * 2.399963;
@@ -616,14 +629,11 @@ export class WorldScene {
         }
         this.groveTrees = grove;
         this.scene.add(plantCedars(grove));
-        bamboo.castShadow = true;
-        bamboo.receiveShadow = true;
-        this.scene.add(bamboo);
 
     }
 
     private buildGrass(): void {
-        this.grass = new GrassField((x, z) => this.terrain.sampleHeight(x, z), (x, z) => Math.hypot(x, z) > 12.5 && !LANDMARKS.some(l => Math.hypot(x - l.x, z - l.z) < 7));
+        this.grass = new GrassField((x, z) => this.terrain.sampleHeight(x, z), (x, z) => Math.hypot(x, z) > 12.5 && !LANDMARKS.some(l => Math.hypot(x - l.x, z - l.z) < 7) && !this.structures?.occupied(x, z));
         this.scene.add(this.grass.mesh);
         this.mountains = new MountainRange();
         this.scene.add(this.mountains.mesh);
@@ -787,6 +797,7 @@ export class WorldScene {
             fog.background.lerp(sun.color, low * 0.35);
             this.environmentManager.applyExternalFog(fog.color, fog.density, fog.background);
             this.scene.environmentIntensity = 0.12 + 0.43 * (1 - this.atmosphere.getNightFactor());
+            setArchitectureNight(this.atmosphere.getNightFactor());
             if (this.sky) {
                 this.sky.position.copy(this.camera.position);
                 this.sky.material.uniforms.sunPosition.value.copy(sun.position).normalize();
