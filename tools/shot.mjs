@@ -34,7 +34,7 @@ await page.evaluate(() => {
 if (js) {
   const result = await page.evaluate(js);
   if (result !== undefined) console.log('js:', JSON.stringify(result));
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(Number(opt("--after", "600")));
 }
 await page.screenshot({ path: out });
 if (errors.length) console.log('errors:', errors.slice(0, 5).join('\n'));

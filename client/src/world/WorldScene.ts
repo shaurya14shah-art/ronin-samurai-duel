@@ -26,7 +26,7 @@ import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
 import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
-import { makeGroundMaps, makeBambooTexture, makeSkyTexture, mulberry } from './textures';
+import { makeBambooTexture } from './textures';
 
 const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; x: number; z: number; personality: PersonalityName; robe: number; hakama: number }[] = [
     { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', title: 'The one who waits', x: -70, z: 16, personality: 'patient', robe: 0x2a3346, hakama: 0x2c2c30 },
@@ -207,6 +207,26 @@ export class WorldScene {
         return { root, colliders: props };
     }
 
+    /** The courtyard's boundary stones, as photoscanned rocks once they have loaded. */
+    private replaceRingStones(models: THREE.Object3D[]): void {
+        const old = this.scene.getObjectByName('ring-stones');
+        if (old) this.scene.remove(old);
+        const small = models.filter(m => m.userData.size < 4);
+        const pool = small.length ? small : models;
+        for (let i = 0; i < 40; i++) {
+            const angle = i * Math.PI * 2 / 40 + Math.sin(i * 7.3) * 0.04;
+            const radius = 10.9 + Math.sin(i * 3.1) * 0.25;
+            const src = pool[i % pool.length];
+            const rock = src.clone();
+            const size = (0.45 + ((i * 7) % 5) * 0.08) / Math.max(0.3, src.userData.size);
+            rock.scale.setScalar(size);
+            rock.rotation.set(0, i * 1.7, 0);
+            const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
+            rock.position.set(x, this.terrain.sampleHeight(x, z) - src.userData.bottom * size - 0.04, z);
+            this.scene.add(rock);
+        }
+    }
+
     /** Ground free for rocks and grass: not the courtyard, not a landmark's footprint. */
     private openGround(x: number, z: number): boolean {
         if (Math.hypot(x, z) < 15) return false;
@@ -369,6 +389,7 @@ export class WorldScene {
         }
         for (const x of [-5, 5]) this.director.addDummy(x, -5);
         try { this.rocks = await loadRocks(); } catch (e) { console.warn('rocks unavailable', e); }
+        if (this.rocks) this.replaceRingStones(this.rocks);
         this.updateTerrain(true);
         this.director.setWorldTime(this.totalWorldTime);
         const swordsmen = await loadSwordsmanAssets();
@@ -408,19 +429,6 @@ export class WorldScene {
     }
 
     private buildCourtyard(): void {
-        const { map: groundMap, rough: groundRough, normal: groundNormal } = makeGroundMaps(1337);
-        groundMap.repeat.set(24, 24);
-        groundRough.repeat.set(24, 24);
-        groundNormal.repeat.set(24, 24);
-        const wetMud = new THREE.MeshStandardMaterial({
-            map: groundMap,
-            roughnessMap: groundRough,
-            normalMap: groundNormal,
-            normalScale: new THREE.Vector2(0.85, 0.85),
-            roughness: 0.94,
-            metalness: 0.05,
-            color: 0x8a887b,
-        });
         const sand = new THREE.MeshStandardMaterial({ color: 0xb79a70, roughness: 1 });
         const wood = new THREE.MeshStandardMaterial({ color: 0x513623, roughness: 0.9 });
         const vermilion = new THREE.MeshStandardMaterial({ color: 0x9c4934, roughness: 0.85 });
@@ -436,10 +444,6 @@ export class WorldScene {
             this.scene.add(mesh);
             return mesh;
         };
-        const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), wetMud);
-        ground.rotation.x = -Math.PI / 2;
-        ground.receiveShadow = true;
-        this.scene.add(ground);
         const clearing = new THREE.Mesh(new THREE.CircleGeometry(11.8, 48), sand);
         clearing.rotation.x = -Math.PI / 2;
         clearing.position.y = 0.015;
@@ -491,6 +495,7 @@ export class WorldScene {
         }
 
         const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), stone, 64);
+        stones.name = 'ring-stones';
         const transform = new THREE.Object3D();
         for (let i = 0; i < stones.count; i++) {
             const angle = i * Math.PI * 2 / stones.count;
