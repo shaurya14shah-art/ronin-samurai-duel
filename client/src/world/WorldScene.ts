@@ -6,6 +6,7 @@ import { InteractableForge } from './InteractableForge';
 import { PlayerStats } from '../player/PlayerStats';
 import { PlayerHUD } from '../player/PlayerHUD';
 import { DuelDirector } from '../duel/DuelDirector';
+import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
 import { Structures } from './Structures';
@@ -23,12 +24,12 @@ import { soundEngine } from '../audio/SoundEngine';
 import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { makeGroundMaps, makeBambooTexture, makeSkyTexture, mulberry } from './textures';
 
-const LANDMARKS: { id: RivalId; name: string; rivalName: string; x: number; z: number; personality: PersonalityName; robe: number }[] = [
-    { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', x: -70, z: 16, personality: 'patient', robe: 0x2a3346 },
-    { id: 'hamlet', name: 'Reed Hamlet', rivalName: 'Aya of the Reeds', x: 55, z: -44, personality: 'aggressive', robe: 0x4a2a24 },
-    { id: 'bridge', name: 'Old Stone Crossing', rivalName: 'Jiro of the Crossing', x: 76, z: 10, personality: 'counter', robe: 0x30302c },
-    { id: 'battlefield', name: 'Field of Quiet Banners', rivalName: 'Sora of the Banners', x: 0, z: 78, personality: 'survivor', robe: 0x3c3a2a },
-    { id: 'bamboo', name: 'Whispering Bamboo', rivalName: 'Kaede of the Grove', x: 0, z: -70, personality: 'teacher', robe: 0x24342c }
+const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; x: number; z: number; personality: PersonalityName; robe: number; hakama: number }[] = [
+    { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', title: 'The one who waits', x: -70, z: 16, personality: 'patient', robe: 0x2a3346, hakama: 0x2c2c30 },
+    { id: 'hamlet', name: 'Reed Hamlet', rivalName: 'Aya of the Reeds', title: 'The pressing tide', x: 55, z: -44, personality: 'aggressive', robe: 0x4a2a24, hakama: 0x2a2420 },
+    { id: 'bridge', name: 'Old Stone Crossing', rivalName: 'Jiro of the Crossing', title: 'The empty hand', x: 76, z: 10, personality: 'counter', robe: 0x3a3a36, hakama: 0x1e1e20 },
+    { id: 'battlefield', name: 'Field of Quiet Banners', rivalName: 'Sora of the Banners', title: 'The last one standing', x: 0, z: 78, personality: 'survivor', robe: 0x4a4430, hakama: 0x34302a },
+    { id: 'bamboo', name: 'Whispering Bamboo', rivalName: 'Kaede of the Grove', title: 'The patient teacher', x: 0, z: -70, personality: 'teacher', robe: 0x24342c, hakama: 0x23262a },
 ];
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
 type Outcome = 'death';
@@ -369,7 +370,8 @@ export class WorldScene {
         for (const x of [-5, 5]) this.director.addDummy(x, -5);
         this.updateTerrain(true);
         this.director.setWorldTime(this.totalWorldTime);
-        for (const landmark of LANDMARKS) this.director.addRival(landmark, this.journey.rivals[landmark.id]);
+        const swordsmen = await loadSwordsmanAssets();
+        for (const landmark of LANDMARKS) this.director.addRival(landmark, this.journey.rivals[landmark.id], swordsmen);
         this.scene.add(this.interactableForge.getMesh(), this.camera);
         this.buildOutcomeDialog();
         this.applySavedLighting();

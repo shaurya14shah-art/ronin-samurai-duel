@@ -9,7 +9,8 @@ import type { PlayerStats } from '../player/PlayerStats';
 import { TrainingDummy } from '../world/TrainingDummy';
 import { PlayerIntent } from './PlayerIntent';
 import { PlayerSword } from './PlayerSword';
-import { RivalFigure } from './RivalFigure';
+import { Swordsman, type SwordsmanLook } from '../characters/Swordsman';
+import type { loadSwordsmanAssets } from '../characters/Swordsman';
 
 // Runs every sword fight in the world through the shared deterministic sim.
 // The player, rivals and training dummies are all fighters in one Duel. Rivals are driven by
@@ -32,13 +33,16 @@ export interface RivalSiteConfig {
     z: number;
     personality: PersonalityName;
     robe?: number;
+    hakama?: number;
+    /** Short epithet shown when the duel begins. */
+    title?: string;
 }
 
 /** What the journey save keeps per rival (unchanged legacy shape). */
 export interface RivalRecord { encounters: number; wins: number; falls: number; defeatedUntil: number }
 
 interface Site extends RivalSiteConfig {
-    figure: RivalFigure;
+    figure: Swordsman;
     mind: Mind;
     ai: DuelAI | null;
     record: RivalRecord;
@@ -72,6 +76,7 @@ export class DuelDirector {
     private sinceThreat = 99;
     private feedbackDir = new THREE.Vector3();
     public ownsPlayer = false;
+    private firstSync = new Set<string>();
 
     constructor(
         private scene: THREE.Scene,
@@ -101,8 +106,9 @@ export class DuelDirector {
         this.dummies.push({ id, mesh });
     }
 
-    public addRival(cfg: RivalSiteConfig, record: RivalRecord): void {
-        const figure = new RivalFigure(cfg.robe);
+    public addRival(cfg: RivalSiteConfig, record: RivalRecord, assets: Awaited<ReturnType<typeof loadSwordsmanAssets>>): void {
+        const look: SwordsmanLook = { kimono: cfg.robe ?? 0x2a3346, hakama: cfg.hakama ?? 0x2e2e33, obi: 0x16110d };
+        const figure = new Swordsman(assets, look);
         this.scene.add(figure);
         const mind = this.minds[cfg.id] ?? freshMemory();
         this.sites.push({ ...cfg, figure, mind, ai: null, record });
@@ -317,7 +323,10 @@ export class DuelDirector {
         this.sword.sync(me, dt, this.input.mouseDelta, moving);
         for (const site of this.sites) {
             const d = this.duel.get(site.id);
-            if (d) site.figure.sync(d, this.ground(d.pos.x, d.pos.z), dt);
+            if (!d) continue;
+            // Far rivals are not animated: nobody can see them, and IK is not free.
+            const far = Math.hypot(d.pos.x - me.pos.x, d.pos.z - me.pos.z) > 70;
+            if (!far || this.firstSync.has(site.id) === false) { site.figure.sync(d, this.ground(d.pos.x, d.pos.z), dt); this.firstSync.add(site.id); }
         }
         for (const dummy of this.dummies) dummy.mesh.update(dt);
     }
