@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WRIST, makeHand, skinMaterial, tekkoMaterial, tintForearm } from './Hand';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { easeInOut, type AttackKind, type Duelist, type Line } from '@ronin/combat';
 import { createProceduralSwordMesh } from '../forge/mesh-generator';
@@ -144,7 +145,10 @@ class Arm {
         const upperGeo = new THREE.CapsuleGeometry(0.042, 1, 8, 20);
         upperGeo.translate(0, 0.5, 0);
         this.upper = new THREE.Mesh(upperGeo, cloth);
-        const foreGeo = lathe([[0.0, 0], [0.024, 0.02], [0.028, 0.25], [0.033, 0.6], [0.038, 0.92], [0.0, 1]]);
+        // Elbow (y = 0) to wrist (y = 1): full at the muscle belly, narrowing to the wrist.
+        const foreGeo = lathe([[0.0, 0], [0.036, 0.02], [0.043, 0.22], [0.04, 0.45], [0.032, 0.72], [0.025, 0.93], [0.024, 1]], 32);
+        foreGeo.scale(1, 1, 0.78);
+        tintForearm(foreGeo);
         this.fore = new THREE.Mesh(foreGeo, skin);
         // The wide kimono sleeve hangs open around the forearm.
         const sleeveGeo = lathe([[0.045, 0], [0.058, 0.35], [0.068, 0.62], [0.066, 0.64], [0.05, 0.4], [0.04, 0.02]], 32);
@@ -177,31 +181,6 @@ class Arm {
     }
 }
 
-/** A closed fist around the grip: back of the hand on the spine side, fingers wrapping under. */
-function makeFist(skin: THREE.Material): THREE.Group {
-    const g = new THREE.Group();
-    // Back of the hand rides on the spine side of the grip (+y); fingers wrap under it.
-    const back = new THREE.Mesh(new RoundedBoxGeometry(0.062, 0.03, 0.078, 5, 0.013), skin);
-    back.position.set(0.004, 0.026, 0.002);
-    back.rotation.z = 0.12;
-    g.add(back);
-    for (let i = 0; i < 4; i++) {
-        const z = -0.027 + i * 0.019;
-        const finger = new THREE.Mesh(new THREE.TorusGeometry(0.0205, 0.0098, 12, 24, Math.PI * 1.35), skin);
-        finger.position.set(0, 0, z);
-        finger.rotation.z = -Math.PI * 0.2;
-        g.add(finger);
-        const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.0105, 14, 10), skin);
-        knuckle.position.set(0.024, 0.02, z);
-        g.add(knuckle);
-    }
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.038, 8, 14), skin);
-    thumb.position.set(-0.024, 0.016, 0.02);
-    thumb.rotation.set(Math.PI / 2, 0, 0.35);
-    g.add(thumb);
-    return g;
-}
-
 export class FirstPersonRig {
     /** Attached to the camera. Everything that pitches with the head. */
     readonly mesh = new THREE.Group();
@@ -229,12 +208,13 @@ export class FirstPersonRig {
 
     constructor(camera: THREE.PerspectiveCamera) {
         this.camera = camera;
-        const skin = new THREE.MeshStandardMaterial({ color: 0x9a6f52, roughness: 0.7, metalness: 0 });
+        const skin = skinMaterial(0xa87a5c);
         const clothTex = makeClothTexture('#2a3242', '#1a2030');
         clothTex.repeat.set(2, 2);
         const cloth = new THREE.MeshStandardMaterial({ map: clothTex, color: 0x8892a6, roughness: 0.92, side: THREE.DoubleSide });
-        this.arms = [new Arm(1, skin, cloth), new Arm(-1, skin, cloth)];
-        this.fists = [makeFist(skin), makeFist(skin)];
+        const tekko = tekkoMaterial();
+        this.arms = [new Arm(1, tekko, cloth), new Arm(-1, tekko, cloth)];
+        this.fists = [makeHand(skin, tekko), makeHand(skin, tekko)];
         this.fists[1].scale.set(-1, 1, 1);
         for (const a of this.arms) this.mesh.add(a.root);
         for (const f of this.fists) this.mesh.add(f);
@@ -250,7 +230,7 @@ export class FirstPersonRig {
             if (o instanceof THREE.Mesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; }
         });
         // A soft key light so the arms read at night without flattening them.
-        const fill = new THREE.PointLight(0xdfe6f2, 0.9, 2.5, 2);
+        const fill = new THREE.PointLight(0xdfe6f2, 0.45, 2.5, 2);
         fill.position.set(0.15, 0.2, -0.3);
         this.mesh.add(fill);
         camera.add(this.mesh);
@@ -437,7 +417,8 @@ export class FirstPersonRig {
             if (!fist.visible) continue;
             fist.position.copy(hands[i]);
             fist.quaternion.copy(show.quat);
-            const wrist = hands[i].clone().addScaledVector(along, -0.05).add(tmpA.set(i === 0 ? 0.02 : -0.02, -0.025, 0.02));
+            // The forearm meets the hand at its own wrist.
+            const wrist = WRIST.clone().multiply(fist.scale).applyQuaternion(fist.quaternion).add(fist.position);
             this.arms[i].solve(wrist, along);
         }
     }
