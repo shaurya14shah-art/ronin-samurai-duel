@@ -8,6 +8,7 @@ import type { FirstPersonController } from '../player/FirstPersonController';
 import type { PlayerStats } from '../player/PlayerStats';
 import { TrainingDummy } from '../world/TrainingDummy';
 import { PlayerIntent } from './PlayerIntent';
+import type { NetDuel } from '../net/NetDuel';
 import { PlayerSword } from './PlayerSword';
 import { Swordsman, type SwordsmanLook } from '../characters/Swordsman';
 import type { loadSwordsmanAssets } from '../characters/Swordsman';
@@ -79,7 +80,7 @@ function loadMinds(): Record<string, Mind> {
 }
 
 export class DuelDirector {
-    readonly duel = new Duel();
+    duel = new Duel();
     readonly sword: PlayerSword;
     private intent: PlayerIntent;
     private sites: Site[] = [];
@@ -90,6 +91,12 @@ export class DuelDirector {
     private sinceThreat = 99;
     private feedbackDir = new THREE.Vector3();
     public ownsPlayer = false;
+    private net: NetDuel | null = null;
+    private localDuel: Duel | null = null;
+    private meId = PLAYER_ID;
+    private foe?: Swordsman;
+    private foePos = { x: 0, z: 0 };
+    private netSince = 0;
     /** A rival has noticed the player and the duel begins (name, epithet). */
     public onEngage?: (name: string, title: string) => void;
     /** The player prevailed: the duel's aftermath. */
@@ -112,7 +119,8 @@ export class DuelDirector {
     }
 
     get player(): Duelist {
-        return this.duel.get(PLAYER_ID)!;
+        // Online, before the first state arrives, keep showing the local body.
+        return this.duel.get(this.meId) ?? this.localDuel?.get(PLAYER_ID) ?? this.duel.fighters[0];
     }
 
     public addDummy(x: number, z: number): void {
@@ -159,6 +167,7 @@ export class DuelDirector {
     /** Advance the world's fights by real time. Call after the walker has updated. */
     public update(dt: number): void {
         this.worldTime += dt;
+        if (this.net) { this.updateNet(dt); return; }
         this.intent.frame();
         const ctl = this.controller();
         const me = this.player;
@@ -267,7 +276,7 @@ export class DuelDirector {
     }
 
     private react(e: DuelEvent): void {
-        const mine = e.a === PLAYER_ID, atMe = e.b === PLAYER_ID;
+        const mine = e.a === this.meId, atMe = e.b === this.meId;
         const ctl = this.controller();
         const feedback = (kind: string) => window.dispatchEvent(new CustomEvent('combat-feedback', { detail: { text: '', kind } }));
         switch (e.type) {
@@ -316,7 +325,7 @@ export class DuelDirector {
                     site.record.falls += 1;
                     site.record.defeatedUntil = this.worldTime + DORMANT_FOR;
                     this.concludeEncounter(site, false);
-                } else if (e.a === PLAYER_ID) {
+                } else if (e.a === this.meId && !this.net) {
                     for (const s of this.sites) if (s.ai) { s.record.wins += 1; this.concludeEncounter(s, true); }
                 }
                 break;
@@ -358,6 +367,82 @@ export class DuelDirector {
         for (const dummy of this.dummies) dummy.mesh.update(dt);
     }
 
+    // ── Online duel ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Hand the duel to the server. Local rivals and dummies hold still; the duel shown is the
+     * server's, restored from each snapshot, and our only output is intent.
+     */
+    public enterNet(net: NetDuel, assets: Awaited<ReturnType<typeof loadSwordsmanAssets>>): void {
+        this.net = net;
+        this.localDuel = this.duel;
+        this.duel = new Duel();
+        this.meId = net.you;
+        this.netSince = this.worldTime;
+        this.intent.clear();
+        this.foe = new Swordsman(assets, { kimono: 0x3b2e2a, hakama: 0x26262b, obi: 0x1c2a40 });
+        this.foe.visible = false;
+        this.scene.add(this.foe);
+        net.onSnap = snap => {
+            this.duel.restore(snap.state);
+            for (const e of snap.events) this.react(e);
+        };
+        if (net.latest) this.duel.restore(net.latest.state);
+    }
+
+    public leaveNet(): void {
+        if (!this.net) return;
+        this.net.leave();
+        this.net = null;
+        if (this.localDuel) this.duel = this.localDuel;
+        this.localDuel = null;
+        this.meId = PLAYER_ID;
+        this.foe?.removeFromParent();
+        this.foe = undefined;
+        const me = this.player;
+        const ctl = this.controller();
+        me.pos.x = ctl.object.position.x;
+        me.pos.z = ctl.object.position.z;
+    }
+
+    get online(): NetDuel | null { return this.net; }
+
+    private updateNet(dt: number): void {
+        const net = this.net!;
+        this.intent.frame();
+        const ctl = this.controller();
+        this.ownsPlayer = true;
+        ctl.movementScale = 0;
+        this.acc = Math.min(this.acc + dt, 0.25);
+        const meNow = this.duel.get(this.meId);
+        while (this.acc >= DT) {
+            this.acc -= DT;
+            net.send(this.intent.build(ctl.getYaw() + Math.PI, meNow?.stance ?? 'middle'));
+        }
+        if (!meNow) return;
+        ctl.object.position.x = meNow.pos.x;
+        ctl.object.position.z = meNow.pos.z;
+        const s = this.stats;
+        // The server decides who falls; the local body never "dies" from a snapshot.
+        s.currentHp = Math.max(1, meNow.vitality / 100 * s.maxHp);
+        s.currentStamina = meNow.stamina / 100 * s.maxStamina;
+        s.currentComposure = meNow.composure * s.maxComposure;
+        this.sword.sync(meNow, dt, this.input.mouseDelta, Math.hypot(meNow.vel.x, meNow.vel.z) > 0.2);
+        const foeId = net.opponentId;
+        const foe = foeId ? this.duel.get(foeId) : undefined;
+        if (this.foe) {
+            this.foe.visible = !!foe;
+            if (foe) {
+                // Snapshots arrive ~30 Hz; ease the figure between them so it never jumps.
+                const k = 1 - Math.exp(-18 * dt);
+                this.foePos.x += (foe.pos.x - this.foePos.x) * k;
+                this.foePos.z += (foe.pos.z - this.foePos.z) * k;
+                if (Math.hypot(foe.pos.x - this.foePos.x, foe.pos.z - this.foePos.z) > 3) { this.foePos.x = foe.pos.x; this.foePos.z = foe.pos.z; }
+                this.foe.sync({ ...foe, pos: { ...this.foePos } }, this.ground(this.foePos.x, this.foePos.z), dt);
+            }
+        }
+    }
+
     /** After the player falls and rises again: fresh body, rivals return to their ground. */
     public revive(): void {
         const ctl = this.controller();
@@ -387,6 +472,16 @@ export class DuelDirector {
     /** Nearest visible rival: for breathing audio, status lines and the duel HUD. */
     public nearestRival(): RivalView | null {
         const me = this.player;
+        if (this.net) {
+            const id = this.net.opponentId;
+            const f = id ? this.duel.get(id) : undefined;
+            if (!f || !me) return null;
+            return {
+                name: this.net.names[id!] ?? 'Opponent', title: 'An online duel', distance: Math.hypot(me.pos.x - f.pos.x, me.pos.z - f.pos.z),
+                exertion: 1 - f.stamina / 100, engaged: true, vitality: f.vitality / 100, posture: f.posture / 100, drawn: f.drawn,
+                since: this.worldTime - this.netSince,
+            };
+        }
         let best: RivalView | null = null;
         for (const site of this.sites) {
             const d = this.duel.get(site.id);

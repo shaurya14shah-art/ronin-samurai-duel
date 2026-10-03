@@ -5,7 +5,7 @@ import { createServer } from 'http';
 import { monitor } from '@colyseus/monitor';
 
 import { ForgeRoom } from './forge/ForgeRoom.js';
-import { WorldRoom } from './rooms/WorldRoom.js';
+import { DuelRoom } from './rooms/DuelRoom.js';
 
 const port = Number(process.env.PORT) || 2567;
 const app = express();
@@ -23,8 +23,8 @@ const gameServer = new Server({
 
 // Register the ForgeRoom
 gameServer.define("forge", ForgeRoom);
-// Register the WorldRoom
-gameServer.define("world", WorldRoom);
+// Server-authoritative 1v1 duels (shared deterministic sim). Quick match and private rooms.
+gameServer.define("duel", DuelRoom);
 
 // Add colyseus monitor
 app.use("/colyseus", monitor());

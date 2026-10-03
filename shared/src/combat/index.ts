@@ -5,3 +5,4 @@ export * from './duelist.js';
 export * from './resolve.js';
 export * from './duel.js';
 export * from './ai.js';
+export * from './net.js';

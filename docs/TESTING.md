@@ -16,3 +16,14 @@
 Not automated yet: in-browser duel flows. The AI only runs during engagement, and pointer lock
 can be simulated with `InputSystem.getInstance().setSimulatedLock(true)`. Frames can be stepped
 manually via `__RONIN_DEBUG__.scene.update(1/60)` when the tab is throttled.
+
+## Network
+
+- `shared/src/combat/net.test.ts` (in `npm test`): input sanitizing, rate limit and one-shot cap,
+  and no teleport through hostile input.
+- `npm run test:net`: needs `npm run dev:server`. Two colyseus.js clients join one DuelRoom.
+  The server must resolve an intent-only cut, ignore claimed damage and position, and both
+  clients must agree on vitality.
+- `node tools/two-player.mjs <outdir>`: needs both the client (:3000) and the server (:2567).
+  Two headless browsers go through the real UI (host, code, join, enter the ring), and one
+  cuts the other. Screenshots are written to `<outdir>`.

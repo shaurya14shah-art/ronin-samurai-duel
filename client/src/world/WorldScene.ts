@@ -11,6 +11,7 @@ import { DuelDirector } from '../duel/DuelDirector';
 import { LANDMARKS } from './Landmarks';
 import { ROUTES } from './Structures';
 import type { MapSource } from '../ui/MapScreen';
+import type { NetDuel } from '../net/NetDuel';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
@@ -354,6 +355,30 @@ export class WorldScene {
         return this.atmosphere;
     }
 
+    /** Join a server-judged duel: the ring in the courtyard, the server's rules. */
+    public enterOnline(net: NetDuel): void {
+        if (!this.titleAssets) return;
+        this.director.enterNet(net, this.titleAssets);
+        this.director.setIntentEnabled(true);
+        this.director.sword.weapon.mesh.visible = true;
+        net.onResult = r => {
+            const youWon = r.winner === net.you;
+            const other = net.names[net.opponentId ?? ''] ?? 'your opponent';
+            uiState.cinematic(4);
+            window.setTimeout(() => this.hud.showReveal(youWon ? 'Duel complete' : 'You fall', youWon ? `${other} does not rise.` : `${other} stands. The next round begins.`, `Round ${r.round}`, 3), 1200);
+        };
+        net.onJoined = (_id, name) => this.hud.showReveal(name, 'enters the ring', 'An online duel', 3);
+        net.onLeft = () => this.hud.showReveal('Alone', 'Your opponent has left the ring.', '', 3);
+    }
+
+    public leaveOnline(): void {
+        this.director.leaveNet();
+    }
+
+    public get online(): boolean {
+        return !!this.director.online;
+    }
+
     public leaveForge(): void {
         this.forgeSession?.close();
     }
@@ -628,6 +653,11 @@ export class WorldScene {
     /** What the player is doing on this road, derived from the journey's real state. */
     private objective(): Objective | null {
         if (!this.isInitialized || this.titleMode) return null;
+        const net = this.director.online;
+        if (net) {
+            const foe = net.opponentId;
+            return { title: `Online duel · round ${net.latest?.round ?? 1}`, text: foe ? `Against ${net.names[foe]} · ${net.pingMs} ms` : 'Waiting in the ring for an opponent.' };
+        }
         const remaining = LANDMARKS.filter(l => (this.journey.rivals[l.id]?.falls ?? 0) === 0);
         const rival = this.director.nearestRival();
         if (rival && !rival.engaged && rival.distance < 45) {

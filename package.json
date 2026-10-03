@@ -2,7 +2,7 @@
   "name": "ronin",
   "version": "0.1.0",
   "private": true,
-  "description": "RONIN — A Vagabond-inspired first-person 3D multiplayer samurai combat game",
+  "description": "RONIN \u2014 A Vagabond-inspired first-person 3D multiplayer samurai combat game",
   "workspaces": [
     "shared",
     "client",
@@ -16,7 +16,8 @@
     "test": "npx tsx --tsconfig client/tsconfig.json --test \"shared/src/**/*.test.ts\" \"client/src/**/*.test.ts\"",
     "test:forge": "npx tsx --test client/src/forge/ForgeCombat.test.ts",
     "test:audio": "npx tsx --test client/src/audio/Soundscape.test.ts",
-    "test:sim": "npx tsx --test \"shared/src/**/*.test.ts\""
+    "test:sim": "npx tsx --test \"shared/src/**/*.test.ts\"",
+    "test:net": "node tests/network/duel.net.mjs"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

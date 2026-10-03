@@ -11,6 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { PhotoMode } from '../ui/PhotoMode';
 import { MapScreen } from '../ui/MapScreen';
+import { MultiplayerScreen } from '../ui/MultiplayerScreen';
 import { MangaGradeShader } from '../world/manga-grade';
 import { uiState } from '../ui/UIState';
 import { settings } from '../ui/Settings';
@@ -41,6 +42,7 @@ class Game {
     private bokeh!: BokehPass;
     private photo!: PhotoMode;
     private map!: MapScreen;
+    private multiplayer!: MultiplayerScreen;
 
     constructor() {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -92,12 +94,15 @@ class Game {
             { label: 'Continue', action: () => this.begin(), hidden: () => !this.world.hasSavedJourney },
             { label: 'Begin the road', action: () => this.begin(), hidden: () => this.world.hasSavedJourney },
             { label: 'New journey', action: () => { this.world.newJourney(); this.begin(); }, hidden: () => !this.world.hasSavedJourney },
+            { label: 'Multiplayer', action: () => this.openSub('multiplayer', 'title') },
             { label: 'Character', action: () => this.openSub('character', 'title') },
             { label: 'Settings', action: () => this.openSub('settings', 'title') },
         ]);
         this.pause = new PauseScreen([
             { label: 'Resume', action: () => this.resume() },
             { label: 'Map', action: () => this.openSub('map', 'pause') },
+            { label: 'Multiplayer', action: () => this.openSub('multiplayer', 'pause'), hidden: () => this.world.online },
+            { label: 'Leave the online duel', action: () => { this.world.leaveOnline(); this.resume(); }, hidden: () => !this.world.online },
             { label: 'Character', action: () => this.openSub('character', 'pause') },
             { label: 'Settings', action: () => this.openSub('settings', 'pause') },
             { label: 'Photo mode', action: () => { this.pause.close(); this.openPhoto(); } },
@@ -125,6 +130,19 @@ class Game {
         this.photo.onClose = () => this.resume();
         this.map = new MapScreen(this.world.mapSource());
         this.map.onClose = () => this.closeSub();
+        this.multiplayer = new MultiplayerScreen();
+        this.multiplayer.onClose = () => this.closeSub();
+        this.multiplayer.onTrain = () => {
+            this.multiplayer.close();
+            if (this.world.titleMode) this.begin(); else this.resume();
+        };
+        this.multiplayer.onEnter = net => {
+            this.multiplayer.close();
+            if (this.world.titleMode) { this.title.close(); this.world.beginPlay(); this.world.startAudio(); }
+            this.pause.close();
+            this.world.enterOnline(net);
+            this.resume();
+        };
 
         window.addEventListener('keydown', e => this.onKey(e));
         this.input.on('pointerlockchange', (locked: boolean) => {
@@ -147,7 +165,7 @@ class Game {
             return;
         }
         if (e.code === 'Escape') {
-            if (this.character.isOpen || this.settingsScreen.isOpen || this.map.isOpen) { this.closeSub(); return; }
+            if (this.character.isOpen || this.settingsScreen.isOpen || this.map.isOpen || this.multiplayer.isOpen) { this.closeSub(); return; }
             if (this.pause.isOpen) { this.resume(); return; }
             if (this.playing) this.openPause();
             return;
@@ -205,6 +223,7 @@ class Game {
     }
 
     private toTitle(): void {
+        if (this.world.online) this.world.leaveOnline();
         this.pause.close();
         this.playing = false;
         this.input.exitPointerLock();
@@ -213,16 +232,17 @@ class Game {
         this.title.ready();
     }
 
-    private openSub(which: 'character' | 'settings' | 'map', from: 'title' | 'pause', closeFrom = true): void {
+    private openSub(which: 'character' | 'settings' | 'map' | 'multiplayer', from: 'title' | 'pause', closeFrom = true): void {
         this.returnTo = from;
         if (closeFrom) (from === 'title' ? this.title : this.pause).close();
-        ({ character: this.character, settings: this.settingsScreen, map: this.map })[which].open();
+        ({ character: this.character, settings: this.settingsScreen, map: this.map, multiplayer: this.multiplayer })[which].open();
     }
 
     private closeSub(): void {
         if (this.character.isOpen) this.character.close();
         if (this.settingsScreen.isOpen) this.settingsScreen.close();
         if (this.map.isOpen) this.map.close();
+        if (this.multiplayer.isOpen) this.multiplayer.close();
         if (this.returnTo === 'title') { this.title.open(); this.title.ready(); } else this.pause.open();
     }
 

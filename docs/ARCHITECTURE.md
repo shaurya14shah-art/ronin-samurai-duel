@@ -12,13 +12,14 @@ client/src/duel/
   RivalFigure.ts        Rival body/blade posed from sim state
 client/src/world/WorldScene.ts  Still the world god object (terrain, props, audio, saves, UI glue),
                         but no combat logic
-server/                 Colyseus. WorldRoom is the old trusting stub. Not yet on the sim
+client/src/net/NetDuel.ts  Colyseus client for one online duel: sends intent, receives snapshots
+server/src/rooms/DuelRoom.ts  Authoritative 1v1: shared sim at 60 Hz, snapshots at 30 Hz
 ```
 
 The client imports the sim through the `@ronin/combat` alias (`client/vite.config.ts`,
 `client/tsconfig.json` paths). Tests run with `--tsconfig client/tsconfig.json` so the alias resolves.
 
-## Target (sim and AI now implemented; server and prediction pending)
+## Target (sim, AI and authoritative server implemented; client prediction pending)
 
 ```
 shared/src/combat/     PURE, deterministic, fixed 60 Hz tick, no DOM/Three/random
@@ -32,7 +33,7 @@ shared/src/combat/     PURE, deterministic, fixed 60 Hz tick, no DOM/Three/rando
   rng.ts               Seeded PRNG for AI only (rules themselves are random-free)
 
 server/   Runs shared/combat authoritatively. Validates input rates and ranges.
-          Snapshots state at 20 Hz.
+          Snapshots state at 30 Hz.
 client/   Samples input → DuelistInput. Predicts the local fighter with the same shared code,
           reconciles on snapshot. Renders: body, blade, camera, audio react to EVENTS, never
           to rule internals.

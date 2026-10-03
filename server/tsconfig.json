@@ -12,11 +12,19 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "outDir": "./dist",
-    "rootDir": "./src",
     "paths": {
-      "@ronin/shared/*": ["../shared/src/*"]
-    }
+      "@ronin/shared/*": [
+        "../shared/src/*"
+      ]
+    },
+    "rootDir": ".."
   },
-  "include": ["src/**/*"],
-  "references": [{ "path": "../shared" }]
+  "include": [
+    "src/**/*",
+    "../shared/src/combat/**/*"
+  ],
+  "exclude": [
+    "../shared/src/**/*.test.ts",
+    "../shared/src/combat/testkit.ts"
+  ]
 }

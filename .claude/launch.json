@@ -4,8 +4,26 @@
     {
       "name": "ronin-client",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--workspace=client", "--", "--port", "3000", "--strictPort"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace=client",
+        "--",
+        "--port",
+        "3000",
+        "--strictPort"
+      ],
       "port": 3000
+    },
+    {
+      "name": "ronin-server",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace=server"
+      ],
+      "port": 2567
     }
   ]
 }
