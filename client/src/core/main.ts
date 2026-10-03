@@ -8,6 +8,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { PhotoMode } from '../ui/PhotoMode';
 import { MangaGradeShader } from '../world/manga-grade';
 import { uiState } from '../ui/UIState';
 import { settings } from '../ui/Settings';
@@ -35,6 +37,8 @@ class Game {
     /** Which screen to go back to when a sub-screen (character, settings) closes. */
     private returnTo: 'title' | 'pause' = 'title';
     private playing = false;
+    private bokeh!: BokehPass;
+    private photo!: PhotoMode;
 
     constructor() {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -61,6 +65,9 @@ class Game {
         this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.22, 0.6, 2.2));
         this.grade = new ShaderPass(MangaGradeShader);
         this.composer.addPass(this.grade);
+        this.bokeh = new BokehPass(this.scene, this.camera, { focus: 6, aperture: 0.004, maxblur: 0.012 });
+        this.bokeh.enabled = false;
+        this.composer.addPass(this.bokeh);
         this.composer.addPass(new OutputPass());
 
         // Graphics settings act on the renderer directly.
@@ -90,6 +97,7 @@ class Game {
             { label: 'Resume', action: () => this.resume() },
             { label: 'Character', action: () => this.openSub('character', 'pause') },
             { label: 'Settings', action: () => this.openSub('settings', 'pause') },
+            { label: 'Photo mode', action: () => { this.pause.close(); this.openPhoto(); } },
             { label: 'Return to title', action: () => this.toTitle() },
         ]);
         this.death = new DeathScreen([
@@ -110,6 +118,8 @@ class Game {
         this.settingsScreen = new SettingsScreen();
         this.settingsScreen.onClose = () => this.closeSub();
         this.title.open();
+        this.photo = new PhotoMode(this.world, this.camera, this.renderer, this.bokeh);
+        this.photo.onClose = () => this.resume();
 
         window.addEventListener('keydown', e => this.onKey(e));
         this.input.on('pointerlockchange', (locked: boolean) => {
@@ -137,12 +147,29 @@ class Game {
             if (this.playing) this.openPause();
             return;
         }
+        if (this.photo.isOpen) return;
+        if (this.playing && !uiState.blocking && e.code === 'KeyP') {
+            e.preventDefault();
+            this.openPhoto();
+            return;
+        }
         if (this.playing && !uiState.blocking && (e.code === 'Tab' || e.code === 'KeyI')) {
             e.preventDefault();
             this.input.exitPointerLock();
             this.playing = false;
             this.openSub('character', 'pause', false);
         }
+    }
+
+    private openPhoto(): void {
+        this.playing = false;
+        this.input.exitPointerLock();
+        this.photo.open();
+    }
+
+    /** Render immediately (photo capture reads the canvas in the same task). */
+    renderFrameNow(): void {
+        try { this.composer.render(); } catch { this.renderer.render(this.scene, this.camera); }
     }
 
     private begin(): void {
@@ -202,7 +229,8 @@ class Game {
         this.input.update(dt);
         this.world.handleInput(this.input);
         // Menus freeze the world; the title and the forge keep it alive behind them.
-        const frozen = uiState.blocking && !uiState.has('title') && !uiState.has('forge');
+        const frozen = uiState.blocking && !uiState.has('title') && !uiState.has('forge') && !uiState.has('photo');
+        this.photo.update(dt);
         this.world.update(frozen ? 0 : dt);
         this.character.update(dt);
         if (this.portrait && this.playing) this.portrait.update(this.world.getDirector().player, dt);

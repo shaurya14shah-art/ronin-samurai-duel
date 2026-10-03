@@ -57,6 +57,7 @@ export class WorldScene {
     private titleFigure?: Swordsman;
     private titleTime = 0;
     private heldTime: number | null = null;
+    private photoMode = false;
     private heldWeather: Weather | null = null;
     private titleAssets?: Awaited<ReturnType<typeof loadSwordsmanAssets>>;
     private lastPlace = '';
@@ -327,6 +328,31 @@ export class WorldScene {
         this.director.sword.weapon.mesh.visible = false;
         this.forgeSession.open();
         InputSystem.getInstance().exitPointerLock();
+    }
+
+    /** Photo mode: freeze play and stand the player's own figure where they are. */
+    public setPhotoMode(on: boolean): void {
+        this.photoMode = on;
+        this.director.sword.weapon.mesh.visible = !on;
+        if (this.titleFigure) this.titleFigure.visible = on;
+        if (on) this.syncPlayerFigure(0);
+    }
+
+    public get photoActive(): boolean { return this.photoMode; }
+
+    private syncPlayerFigure(dt: number): void {
+        if (!this.titleFigure && this.titleAssets) {
+            this.titleFigure = new Swordsman(this.titleAssets, PLAYER_LOOK);
+            this.scene.add(this.titleFigure);
+        }
+        if (!this.titleFigure) return;
+        const d = this.director.player;
+        this.titleFigure.visible = true;
+        this.titleFigure.sync({ ...d, vel: { x: 0, z: 0 } }, this.terrain.sampleHeight(d.pos.x, d.pos.z), dt);
+    }
+
+    public getAtmosphere(): Atmosphere | undefined {
+        return this.atmosphere;
     }
 
     public leaveForge(): void {
@@ -658,6 +684,14 @@ export class WorldScene {
             return;
         }
         const input = InputSystem.getInstance();
+        if (this.photoMode && Number.isFinite(dt) && dt > 0) {
+            // Photo mode: the moment is frozen (nobody moves, the clock is the photographer's),
+            // but wind, grass and light stay alive.
+            this.updateLighting(dt);
+            this.updateNature(dt, this.camera.position);
+            this.syncPlayerFigure(dt);
+            return;
+        }
         if (this.forgeOpen && Number.isFinite(dt) && dt > 0) {
             // At the anvil the world goes on (light, wind, fire); the player's body does not.
             this.forgeSession?.update(Math.min(dt, 0.05));

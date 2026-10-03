@@ -6,11 +6,11 @@
 //
 //   title > death > settings > character > pause > forge > cinematic > duel > combat > explore
 
-export type Overlay = 'title' | 'death' | 'settings' | 'character' | 'pause' | 'forge';
+export type Overlay = 'title' | 'death' | 'settings' | 'character' | 'pause' | 'forge' | 'photo' | 'map' | 'multiplayer';
 export type Gameplay = 'explore' | 'combat' | 'duel';
 export type UIStateName = Overlay | 'cinematic' | Gameplay;
 
-const OVERLAY_PRIORITY: Overlay[] = ['title', 'death', 'settings', 'character', 'pause', 'forge'];
+const OVERLAY_PRIORITY: Overlay[] = ['title', 'death', 'settings', 'character', 'map', 'multiplayer', 'pause', 'forge', 'photo'];
 
 type Listener = (state: UIStateName, previous: UIStateName) => void;
 
