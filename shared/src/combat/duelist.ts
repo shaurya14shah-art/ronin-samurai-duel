@@ -1,5 +1,5 @@
 import {
-  ARM_REACH, ATTACKS, BLADE_LENGTH, BUFFER_TTL, COMMITTED, COST, DRAW_TIME, DT, EXHAUSTED_BELOW, FEINT_CHAIN_RESET,
+  ARM_REACH, ATTACKS, BLADE_LENGTH, BLADE_MASS, BUFFER_TTL, COMMITTED, COST, DRAW_TIME, DT, EXHAUSTED_BELOW, FEINT_CHAIN_RESET,
   FEINT_RECOVERY, GUARD_DRAIN, LIGHT_COMMIT_AT, MAX_POSTURE, MAX_STAMINA, MAX_VITALITY, PARRY, POSTURE_REGEN,
   POSTURE_REGEN_DELAY, SHEATH_TIME, SPEED, STAMINA_REGEN, STAMINA_REGEN_DELAY, STANCE_CHANGE, STANCES, STEP, TURN,
   WHIFF_RECOVERY,
@@ -18,6 +18,7 @@ export interface DuelistOptions {
   drawn?: boolean;
   stance?: Stance;
   bladeLength?: number;
+  bladeMass?: number;
 }
 
 export function createDuelist(id: string, pos: Vec2, facing: number, opts: DuelistOptions = {}): Duelist {
@@ -55,6 +56,7 @@ export function createDuelist(id: string, pos: Vec2, facing: number, opts: Dueli
     rattled: 0,
     wounds: { leg: 0, arm: 0, torso: 0 },
     bladeLength: opts.bladeLength ?? BLADE_LENGTH,
+    bladeMass: opts.bladeMass ?? BLADE_MASS,
     armReach: ARM_REACH,
   };
 }
@@ -93,7 +95,18 @@ function windupScale(d: Duelist, kind: AttackKind): number {
   return (stance.windup[kind] ?? 1) * stance.windupAll
     * (1 + 0.15 * (1 - d.composure))
     * (isExhausted(d) ? 1.15 : 1)
-    * (1 + 0.08 * d.wounds.arm);
+    * (1 + 0.08 * d.wounds.arm)
+    * massFactor(d).time;
+}
+
+/**
+ * What the blade's mass does to a swing: relative to an ordinary katana, a heavier blade
+ * takes longer to start and stop (time) and lands with more force (force). Bounded so a forge
+ * choice shapes the fight without deciding it.
+ */
+export function massFactor(d: Pick<Duelist, 'bladeMass'>): { time: number; force: number } {
+  const r = Math.max(0.5, Math.min(2, (d.bladeMass ?? BLADE_MASS) / BLADE_MASS));
+  return { time: Math.min(1.3, Math.max(0.85, Math.pow(r, 0.55))), force: Math.min(1.3, Math.max(0.85, Math.pow(r, 0.5))) };
 }
 
 /** The attack a fighter would perform, with every modifier applied. Pure: used by AI to plan too. */
@@ -106,7 +119,7 @@ export function buildAttack(d: Duelist, kind: AttackKind, committed: boolean, fi
     windup,
     commitAt: windup * (committed ? COMMITTED.commitAt : LIGHT_COMMIT_AT),
     active: def.active,
-    recovery: def.recovery * (committed ? COMMITTED.recovery : 1),
+    recovery: def.recovery * (committed ? COMMITTED.recovery : 1) * (0.5 + 0.5 * massFactor(d).time),
     arcStart: def.arcStart,
     arcEnd: def.arcEnd,
     extend: def.extend,
@@ -114,7 +127,7 @@ export function buildAttack(d: Duelist, kind: AttackKind, committed: boolean, fi
     line: def.line,
     damage: def.damage * (committed ? COMMITTED.damage : 1),
     posture: def.posture * (committed ? COMMITTED.posture : 1),
-    force: def.force * (committed ? COMMITTED.force : 1),
+    force: def.force * (committed ? COMMITTED.force : 1) * massFactor(d).force,
     lungeWindup: def.lungeWindup,
     lungeActive: def.lungeActive,
     prevAngle: def.arcStart,

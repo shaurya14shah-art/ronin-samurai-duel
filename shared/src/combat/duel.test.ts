@@ -302,3 +302,21 @@ test('movement accelerates and decelerates instead of snapping', () => {
   assert.ok(v1 < vMax * 0.2);
   assert.ok(vStop > 0 && vStop < vMax);
 });
+
+test('a heavier blade swings later but wins the clash it meets', () => {
+  const activeTick = (mass: number) => {
+    const duel = face(4, { bladeMass: mass });
+    const ev = run(duel, ticks(1), t => ({ [A]: t === 0 ? atk('diag_l') : {} }));
+    return of(ev, 'attack_active')[0].tick;
+  };
+  assert.ok(activeTick(1.6) > activeTick(1.1), 'heavier blade reaches the strike later');
+  assert.ok(activeTick(0.8) < activeTick(1.1), 'lighter blade reaches it sooner');
+
+  // Same cut, started so both are active together: the heavy blade displaces the light one.
+  const duel = face(1.6, { bladeMass: 1.7 }, { bladeMass: 0.8 });
+  const heavyLead = activeTick(1.7) - activeTick(0.8);
+  const ev = run(duel, ticks(1.5), t => ({ [A]: t === 0 ? atk('diag_l') : {}, [B]: t === heavyLead ? atk('diag_r') : {} }));
+  const clash = of(ev, 'clash')[0];
+  assert.ok(clash, 'the blades meet');
+  assert.equal(clash.outcome, B);
+});

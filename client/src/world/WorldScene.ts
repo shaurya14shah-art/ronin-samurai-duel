@@ -617,6 +617,12 @@ export class WorldScene {
         const training = Math.hypot(pos.x, pos.z + 5) < 8;
         const rival = this.director.nearestRival();
         if (!me.drawn && (training || (rival && rival.distance < 14))) return [{ key: 'X', label: 'Draw the blade' }];
+        // The first moments of a duel: the essentials, then silence.
+        if (rival && rival.engaged && rival.distance < 9 && rival.since < 10 && (this.journey.rivals[LANDMARKS.find(l => l.rivalName === rival.name)?.id ?? 'shrine']?.encounters ?? 0) <= 2) {
+            return me.drawn
+                ? [{ key: 'Click', label: 'Cut' }, { key: 'Hold F', label: 'Guard' }, { key: 'T', label: 'Parry' }, { key: 'Q', label: 'Step' }]
+                : [{ key: 'X', label: 'Draw the blade' }];
+        }
         if (training && me.drawn) {
             return [
                 { key: 'Click', label: 'Cut · move the mouse first' }, { key: 'R', label: 'Committed cut' },

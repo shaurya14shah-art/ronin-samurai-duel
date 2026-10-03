@@ -55,6 +55,19 @@ It costs 26 stamina instead of 12. The commit point comes at 70 % of windup inst
 A committed whiff also costs composure. The question it poses is "should I commit?", not
 "is it off cooldown?".
 
+## The blade itself **[sim]**
+
+What you forge matters. Blade length sets reach. Blade mass, relative to an ordinary 1.1 kg
+katana, scales the swing: heavier blades take longer to wind up and recover (up to ×1.3) and land
+with more force in clashes and blocks (up to ×1.3). Lighter blades work the other way, down to
+×0.85. The bounds keep a forge choice shaping the fight without deciding it (`massFactor`).
+
+## Distance as the AI holds it **[sim]**
+
+Rivals hold one step outside their own reach (reach + ~0.4 m) and **step in to cut**. The cut is
+requested during the step and buffered by the sim. The step-in is the readable moment you
+answer with a step back, a guard or a parry. Seen openings within a step are punished the same way.
+
 ## Defence
 
 **Guard (hold F) [sim].** The guard has a line, set by the direction of your last mouse flick

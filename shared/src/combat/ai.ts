@@ -126,6 +126,7 @@ export class DuelAI {
   private feintedThisAttack = false;
   private circle = 1;
   private circleTimer = 0;
+  private stepIn: { kind: AttackKind; committed: boolean } | null = null;
   private recovering = false;
   /** Habits learned during this fight only. */
   readonly fight = freshHabits();
@@ -205,10 +206,19 @@ export class DuelAI {
     }
 
     const myReach = me.armReach + me.bladeLength;
-    const ideal = me.armReach + me.bladeLength * 0.8 + this.personality.spacing;
+    // Hold one step outside the reach of a cut, and step in to strike: the gap is where a
+    // duel is read, and the step-in is the telegraph an opponent can answer.
+    const ideal = myReach + 0.4 + this.personality.spacing * 0.6;
+
+    // A step-in attack: the cut is requested during the step and buffered by the sim.
+    if (this.stepIn) {
+      if (me.phase === 'step') { input.attack = { dir: this.stepIn.kind as AttackDir, committed: this.stepIn.committed }; return input; }
+      if (me.phase !== 'windup') this.stepIn = null;
+    }
 
     // Mid-attack: decide whether to feint, otherwise let it fly.
     if (me.phase === 'windup' && me.attack) {
+      this.stepIn = null;
       if (this.plan?.feintFirst && !this.feintedThisAttack && me.phaseTime > me.attack.commitAt * 0.5) {
         this.feintedThisAttack = true;
         this.plan = { ...this.plan, feintFirst: false };
@@ -229,6 +239,11 @@ export class DuelAI {
     const opening = o.phase === 'recover' || o.phase === 'stagger' || o.phase === 'parry';
     if (opening && me.phase === 'ready' && d <= myReach + 0.25) {
       input.attack = { dir: this.pickAttack(o, d, me), committed: o.phase === 'stagger' };
+      return input;
+    }
+    if (opening && me.phase === 'ready' && d <= myReach + 0.85 && me.stamina > 30) {
+      this.stepIn = { kind: this.pickAttack(o, d - 0.7, me), committed: o.phase === 'stagger' };
+      input.step = { x: 0, z: 1 };
       return input;
     }
 
@@ -263,13 +278,15 @@ export class DuelAI {
         this.neutral = 0;
         return input;
       }
-      if (gap < 0.35 && gap > -0.5) {
-        const kind = this.pickAttack(o, d, me);
+      if (gap < 0.5 && gap > -0.7) {
+        const inReach = d - 0.28 <= myReach - 0.05;
+        const kind = this.pickAttack(o, inReach ? d : d - 0.7, me);
         const committed = this.random() < this.personality.commit;
         const feintFirst = this.random() < this.personality.feint * (1 + this.memoryOf('parries'));
         this.plan = { kind, committed, feintFirst };
         this.feintedThisAttack = false;
-        input.attack = { dir: kind as AttackDir, committed };
+        if (inReach) input.attack = { dir: kind as AttackDir, committed };
+        else { this.stepIn = { kind, committed }; input.step = { x: 0, z: 1 }; }
         input.guard = false;
         this.neutral = 0;
       }

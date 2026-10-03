@@ -109,6 +109,8 @@ export interface Duelist {
   rattled: number;
   wounds: Wounds;
   bladeLength: number;
+  /** kg. Swing time and force scale with it (see massFactor). */
+  bladeMass: number;
   armReach: number;
 }
 

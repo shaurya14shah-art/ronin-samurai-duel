@@ -142,7 +142,13 @@ export class DuelDirector {
     public equipWeapon(weapon: any): void {
         if (weapon?.geometry && weapon?.metallurgy) this.sword.weapon.replaceWeaponMesh(weapon.geometry, weapon.metallurgy);
         this.player.bladeLength = THREE.MathUtils.clamp(this.sword.bladeLength, 0.5, 1.3);
+        // The forged blade's real mass changes how it swings (shared/combat massFactor).
+        const kg = Number(weapon?.stats?.weight);
+        this.bladeMass = Number.isFinite(kg) && kg > 0.3 ? THREE.MathUtils.clamp(kg, 0.6, 2.2) : 1.1;
+        this.player.bladeMass = this.bladeMass;
     }
+
+    private bladeMass = 1.1;
 
     public setWorldTime(t: number): void {
         this.worldTime = t;
@@ -356,6 +362,7 @@ export class DuelDirector {
         const p = ctl.object.position;
         const me = this.duel.add(PLAYER_ID, { x: p.x, z: p.z }, ctl.getYaw() + Math.PI, { drawn: false });
         me.bladeLength = THREE.MathUtils.clamp(this.sword.bladeLength, 0.5, 1.3);
+        me.bladeMass = this.bladeMass;
         this.sword.reset(true);
         this.intent.clear();
         for (const site of this.sites) {

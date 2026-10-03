@@ -10,6 +10,8 @@ export const DT = 1 / TICK_HZ;
 export const BODY_RADIUS = 0.28;
 export const ARM_REACH = 0.55;
 export const BLADE_LENGTH = 0.95;
+/** Reference blade mass (kg) for an ordinary katana; heavier swings slower and hits harder. */
+export const BLADE_MASS = 1.1;
 
 export const MAX_STAMINA = 100;
 export const MAX_POSTURE = 100;
@@ -57,7 +59,7 @@ export const STANCE_CHANGE = 0.35;
 export const BUFFER_TTL = 0.15;
 export const FIRST_STRIKE = 1.3;
 
-export const SPEED = { sheathed: 3.2, drawn: 1.6, guarding: 1.0, accel: 10 } as const;
+export const SPEED = { sheathed: 3.2, drawn: 2.0, guarding: 1.3, accel: 12 } as const;
 /** Max turn rate (rad/s) by situation. A committed cut cannot track a sidestep. */
 export const TURN = { free: 10, windupOpen: 6, windupCommitted: 1.2, active: 0.6, recover: 4, stagger: 0 } as const;
 
