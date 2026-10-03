@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
-    DT, Duel, DuelAI, PERSONALITIES, freshMemory, idleInput, seededRandom, yawTo,
-    type Duelist, type DuelEvent, type DuelistInput, type PersonalityName, type RivalMemory as Mind,
+    DT, Duel, DuelAI, PERSONALITIES, Predictor, freshMemory, idleInput, seededRandom, yawTo,
+    type Duelist, type DuelEvent, type DuelistInput, type NetSnapshot, type PersonalityName, type RivalMemory as Mind,
 } from '@ronin/combat';
 import type { InputSystem } from '../core/InputSystem';
 import type { FirstPersonController } from '../player/FirstPersonController';
@@ -96,6 +96,9 @@ export class DuelDirector {
     private meId = PLAYER_ID;
     private foe?: Swordsman;
     private foePos = { x: 0, z: 0 };
+    private pred: Predictor | null = null;
+    /** Visual offset left by a prediction correction; it decays so the camera never jumps. */
+    private corr = { x: 0, z: 0 };
     private netSince = 0;
     /** A rival has noticed the player and the duel begins (name, epithet). */
     public onEngage?: (name: string, title: string) => void;
@@ -370,30 +373,49 @@ export class DuelDirector {
     // ── Online duel ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Hand the duel to the server. Local rivals and dummies hold still; the duel shown is the
-     * server's, restored from each snapshot, and our only output is intent.
+     * Hand the duel to the server. Local rivals and dummies hold still. Our own fighter is
+     * predicted (shared `Predictor`): inputs apply at once and are replayed over each server
+     * snapshot. The opponent is shown from the server's state; outcomes come only from the
+     * server's events.
      */
     public enterNet(net: NetDuel, assets: Awaited<ReturnType<typeof loadSwordsmanAssets>>): void {
         this.net = net;
         this.localDuel = this.duel;
-        this.duel = new Duel();
+        this.pred = new Predictor(net.you);
+        this.duel = this.pred.duel;
         this.meId = net.you;
         this.netSince = this.worldTime;
+        this.corr = { x: 0, z: 0 };
         this.intent.clear();
         this.foe = new Swordsman(assets, { kimono: 0x3b2e2a, hakama: 0x26262b, obi: 0x1c2a40 });
         this.foe.visible = false;
         this.scene.add(this.foe);
+        const take = (snap: NetSnapshot) => {
+            const before = this.duel.get(this.meId);
+            const bx = before?.pos.x ?? 0, bz = before?.pos.z ?? 0;
+            const moved = this.pred!.reconcile(snap);
+            const after = this.duel.get(this.meId);
+            // Small corrections are eased out; a large one (new round, respawn) is a cut.
+            if (before && after && moved > 0 && moved < 2) { this.corr.x += bx - after.pos.x; this.corr.z += bz - after.pos.z; }
+            else if (moved >= 2) this.corr = { x: 0, z: 0 };
+        };
         net.onSnap = snap => {
-            this.duel.restore(snap.state);
+            take(snap);
             for (const e of snap.events) this.react(e);
         };
-        if (net.latest) this.duel.restore(net.latest.state);
+        if (net.latest) take(net.latest);
+    }
+
+    /** The opponent as the server last stated it (never predicted). */
+    private serverFighter(id: string | null): Duelist | undefined {
+        return id ? this.net?.latest?.state.fighters.find(f => f.id === id) : undefined;
     }
 
     public leaveNet(): void {
         if (!this.net) return;
         this.net.leave();
         this.net = null;
+        this.pred = null;
         if (this.localDuel) this.duel = this.localDuel;
         this.localDuel = null;
         this.meId = PLAYER_ID;
@@ -414,22 +436,24 @@ export class DuelDirector {
         this.ownsPlayer = true;
         ctl.movementScale = 0;
         this.acc = Math.min(this.acc + dt, 0.25);
-        const meNow = this.duel.get(this.meId);
         while (this.acc >= DT) {
             this.acc -= DT;
-            net.send(this.intent.build(ctl.getYaw() + Math.PI, meNow?.stance ?? 'middle'));
+            const stance = this.duel.get(this.meId)?.stance ?? 'middle';
+            net.send(this.pred!.input(this.intent.build(ctl.getYaw() + Math.PI, stance)));
         }
+        const meNow = this.duel.get(this.meId);
         if (!meNow) return;
-        ctl.object.position.x = meNow.pos.x;
-        ctl.object.position.z = meNow.pos.z;
+        const fade = Math.exp(-12 * dt);
+        this.corr.x *= fade; this.corr.z *= fade;
+        ctl.object.position.x = meNow.pos.x + this.corr.x;
+        ctl.object.position.z = meNow.pos.z + this.corr.z;
         const s = this.stats;
         // The server decides who falls; the local body never "dies" from a snapshot.
         s.currentHp = Math.max(1, meNow.vitality / 100 * s.maxHp);
         s.currentStamina = meNow.stamina / 100 * s.maxStamina;
         s.currentComposure = meNow.composure * s.maxComposure;
         this.sword.sync(meNow, dt, this.input.mouseDelta, Math.hypot(meNow.vel.x, meNow.vel.z) > 0.2);
-        const foeId = net.opponentId;
-        const foe = foeId ? this.duel.get(foeId) : undefined;
+        const foe = this.serverFighter(net.opponentId);
         if (this.foe) {
             this.foe.visible = !!foe;
             if (foe) {
@@ -474,7 +498,7 @@ export class DuelDirector {
         const me = this.player;
         if (this.net) {
             const id = this.net.opponentId;
-            const f = id ? this.duel.get(id) : undefined;
+            const f = this.serverFighter(id);
             if (!f || !me) return null;
             return {
                 name: this.net.names[id!] ?? 'Opponent', title: 'An online duel', distance: Math.hypot(me.pos.x - f.pos.x, me.pos.z - f.pos.z),

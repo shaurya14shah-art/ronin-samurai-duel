@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 // Two headless players duel through the real UI and the real server.
-//   (client on :3000 and server on :2567 running)   node tools/two-player.mjs <outdir>
+//   (client on :3000 and server on :2567 running)   node tools/two-player.mjs <outdir> [--lag ms]
+// With --lag, player A runs with that much added latency each way and the run also checks
+// that A's own fighter answers at once (prediction) while the server catches up.
 import { chromium } from 'playwright';
 
 const out = process.argv[2] ?? '.';
+const lagAt = process.argv.indexOf('--lag');
+const lag = lagAt > 0 ? Number(process.argv[lagAt + 1]) : 0;
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
-const open = async () => {
+const open = async (q = '') => {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto('http://localhost:3000/');
+  await page.goto(`http://localhost:3000/${q}`);
   await page.waitForFunction(() => !!document.querySelector('#r-mp') && [...document.querySelectorAll('.r-scr.title .r-menu button')].length > 0, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
   return { page, errors };
@@ -21,7 +25,7 @@ const clickText = (page, scope, text) => page.evaluate(([scope, text]) => {
   b.click();
 }, [scope, text]);
 
-const A = await open();
+const A = await open(lag ? `?lag=${lag}` : '');
 const B = await open();
 await A.page.evaluate(() => { localStorage.setItem('ronin.name.v1', 'Musashi of Tests'); });
 await B.page.evaluate(() => { localStorage.setItem('ronin.name.v1', 'Kojiro of Tests'); });
@@ -54,6 +58,24 @@ const prep = async page => page.evaluate(() => {
 });
 console.log('seats', await prep(A.page), await prep(B.page), 'code', code);
 await A.page.waitForTimeout(800);
+if (lag) {
+  // Walk for a moment: the predicted fighter moves now; the server's copy only after the round trip.
+  const probe = await A.page.evaluate(async () => {
+    const d = window.__RONIN_DEBUG__.scene.getDirector(), net = d.online;
+    const pos = () => ({ ...d.player.pos }), srv = () => ({ ...net.latest.state.fighters.find(f => f.id === net.you).pos });
+    const p0 = pos(), s0 = srv();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+    await new Promise(r => setTimeout(r, 120));
+    const p1 = pos(), s1 = srv();
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+    await new Promise(r => setTimeout(r, 1500));
+    const p2 = pos(), s2 = srv();
+    const h = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+    return { predictedAfter120ms: h(p0, p1), serverAfter120ms: h(s0, s1), settledGap: h(p2, s2), ping: net.pingMs };
+  });
+  console.log('prediction', JSON.stringify(probe));
+  if (!(probe.predictedAfter120ms > 0.05 && probe.serverAfter120ms < probe.predictedAfter120ms && probe.settledGap < 0.01)) { console.log('PREDICTION FAILED'); process.exitCode = 1; }
+}
 for (const p of [A.page, B.page]) await p.evaluate(() => { window.__face(); window.__key('KeyX'); });
 await A.page.waitForTimeout(1200);
 for (let i = 0; i < 80; i++) {

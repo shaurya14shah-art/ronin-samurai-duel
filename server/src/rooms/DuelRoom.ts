@@ -1,12 +1,12 @@
 import { Room, Client } from '@colyseus/core';
-import { Duel, DT, InputBuffer, type DuelEvent, type NetSnapshot } from '../../../shared/src/combat/index.js';
+import { Duel, DT, InputBuffer, type DuelEvent, type DuelistInput, type NetSnapshot } from '../../../shared/src/combat/index.js';
 
 // A 1v1 duel, authoritative on the server. The shared deterministic sim runs here at 60 Hz;
 // clients send intent only (validated by InputBuffer/sanitizeInput) and receive the
-// authoritative state ~30 times a second. Hits, damage, deaths and rounds are decided here.
+// authoritative state ~30 times a second, with the last input applied for each (for prediction). Hits, damage, deaths and rounds are decided here.
 //
 // Messages
-//   client → server  'input'  DuelistInput-shaped object (untrusted)
+//   client → server  'input'  DuelistInput-shaped object (untrusted) + seq, one per sim tick
 //                    'ping'   { t }   → server replies 'pong' { t }
 //   server → client  'welcome' { you, names }   'snap' NetSnapshot   'result' { winner, round }
 //                    'left' { id }   'joined' { id, name }
@@ -92,7 +92,9 @@ export class DuelRoom extends Room {
     this.sinceSnap += DT;
     if (this.sinceSnap >= 1 / 30) {
       this.sinceSnap = 0;
-      const snap: NetSnapshot = { state: this.duel.snapshot(), events: this.events, round: this.round, names: this.names };
+      const acks: Record<string, number> = {}, held: Record<string, DuelistInput> = {};
+      for (const [id, buf] of this.inputs) { acks[id] = buf.ack; held[id] = buf.heldInput; }
+      const snap: NetSnapshot = { state: this.duel.snapshot(), events: this.events, round: this.round, names: this.names, acks, held };
       this.broadcast('snap', snap);
       this.events = [];
     }
@@ -104,7 +106,7 @@ export class DuelRoom extends Room {
       const spawn = SPAWNS[f.id === 'p0' ? 0 : 1];
       this.duel.remove(f.id);
       this.duel.add(f.id, { x: spawn.x, z: spawn.z }, spawn.facing, { drawn: false });
-      this.inputs.set(f.id, new InputBuffer(spawn.facing));
+      this.inputs.get(f.id)?.reset(spawn.facing);
     }
     this.duel.firstStrikeAvailable = true;
   }

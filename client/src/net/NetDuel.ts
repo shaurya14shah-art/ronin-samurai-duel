@@ -1,11 +1,19 @@
 import { Client, type Room } from 'colyseus.js';
 import type { DuelistInput, NetSnapshot } from '@ronin/combat';
 
-// The client end of a server-authoritative duel. It sends intent and receives the server's
-// state; it never decides an outcome. (No client-side prediction yet: your own movement is
-// shown as the server confirms it, which is immediate on a local network.)
+// The client end of a server-authoritative duel. It sends stamped intent and receives the
+// server's state; it never decides an outcome. Prediction of our own fighter lives in the
+// shared `Predictor` (driven by DuelDirector).
 
 export const SERVER_URL = `ws://${typeof location !== 'undefined' ? location.hostname : 'localhost'}:2567`;
+
+/** Dev aid: `?lag=150` adds 150 ms each way, to feel and test prediction on a local server. */
+const LAG_MS = (() => {
+    if (typeof location === 'undefined') return 0;
+    const v = Number(new URLSearchParams(location.search).get('lag'));
+    return Number.isFinite(v) ? Math.min(Math.max(v, 0), 1000) : 0;
+})();
+const later = (fn: () => void) => (LAG_MS ? window.setTimeout(fn, LAG_MS) : fn());
 
 export class NetDuel {
     you = '';
@@ -20,12 +28,12 @@ export class NetDuel {
 
     private constructor(readonly room: Room, readonly code: string) {
         room.onMessage('welcome', (m: { you: string; names: Record<string, string> }) => { this.you = m.you; this.names = m.names; });
-        room.onMessage('snap', (s: NetSnapshot) => { this.latest = s; this.names = s.names; this.onSnap(s); });
+        room.onMessage('snap', (s: NetSnapshot) => later(() => { this.latest = s; this.names = s.names; this.onSnap(s); }));
         room.onMessage('result', r => this.onResult(r));
         room.onMessage('joined', (m: { id: string; name: string }) => { this.names[m.id] = m.name; this.onJoined(m.id, m.name); });
         room.onMessage('left', (m: { id: string }) => { delete this.names[m.id]; this.onLeft(m.id); });
-        room.onMessage('pong', (m: { t: number }) => { this.pingMs = Math.round(performance.now() - m.t); });
-        this.pingTimer = window.setInterval(() => room.send('ping', { t: performance.now() }), 1000);
+        room.onMessage('pong', (m: { t: number }) => later(() => { this.pingMs = Math.round(performance.now() - m.t); }));
+        this.pingTimer = window.setInterval(() => { const t = performance.now(); later(() => { try { room.send('ping', { t }); } catch { /* left */ } }); }, 1000);
         room.send('ping', { t: performance.now() });
     }
 
@@ -56,8 +64,8 @@ export class NetDuel {
         return Object.keys(this.names).find(id => id !== this.you) ?? null;
     }
 
-    send(input: DuelistInput): void {
-        this.room.send('input', input);
+    send(input: DuelistInput & { seq: number }): void {
+        later(() => { try { this.room.send('input', input); } catch { /* left meanwhile */ } });
     }
 
     leave(): void {

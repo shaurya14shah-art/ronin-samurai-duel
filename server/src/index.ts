@@ -4,7 +4,6 @@ import express from 'express';
 import { createServer } from 'http';
 import { monitor } from '@colyseus/monitor';
 
-import { ForgeRoom } from './forge/ForgeRoom.js';
 import { DuelRoom } from './rooms/DuelRoom.js';
 
 const port = Number(process.env.PORT) || 2567;
@@ -21,8 +20,6 @@ const gameServer = new Server({
   }),
 });
 
-// Register the ForgeRoom
-gameServer.define("forge", ForgeRoom);
 // Server-authoritative 1v1 duels (shared deterministic sim). Quick match and private rooms.
 gameServer.define("duel", DuelRoom);
 

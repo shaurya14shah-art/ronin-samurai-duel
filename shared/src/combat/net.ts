@@ -6,7 +6,7 @@
 
 import type { AttackDir, DuelistInput, Line, Stance } from './types.js';
 import type { DuelEvent } from './types.js';
-import type { DuelSnapshot } from './duel.js';
+import { Duel, type DuelSnapshot } from './duel.js';
 
 const DIRS: readonly AttackDir[] = ['overhead', 'diag_l', 'diag_r', 'horiz_l', 'horiz_r', 'thrust', 'low'];
 const LINES: readonly Line[] = ['high', 'left', 'right', 'center', 'low'];
@@ -45,15 +45,27 @@ export function sanitizeInput(raw: unknown): DuelistInput | null {
   return input;
 }
 
+const ONE_SHOTS = ['attack', 'technique', 'feint', 'parry', 'step', 'stance', 'draw'] as const;
+const hasShot = (i: DuelistInput) => ONE_SHOTS.some(k => i[k] !== undefined);
+
+/** Most ticks of input the server holds for a player before it skips plain (held-only) ones. */
+export const MAX_INPUT_LAG = 4;
+
 /**
- * Per-player input on the server. Held state (move, facing, guard) is the latest received;
- * one-shot intents (attack, parry, step…) are queued so none is lost or repeated between ticks.
- * A client that floods is limited to `maxPerSecond` messages.
+ * Per-player input on the server. Clients send one stamped input per sim tick; the server
+ * consumes them in order, one per tick, and acknowledges the last one it applied (the client
+ * replays everything after that ack on top of each snapshot). When nothing has arrived, the
+ * last held state (move, facing, guard) continues and no one-shot intent is ever repeated.
+ * A client that floods is limited to `maxPerSecond` messages; a backlog beyond
+ * MAX_INPUT_LAG ticks drops plain inputs (never a cut, parry or step) to keep latency low.
  */
 export class InputBuffer {
   private held: DuelistInput;
-  private shots: Partial<DuelistInput>[] = [];
+  private queue: { seq: number; input: DuelistInput }[] = [];
   private window: number[] = [];
+  private lastSeq = 0;
+  /** Sequence number of the last input applied to the sim. */
+  ack = 0;
   rejected = 0;
 
   constructor(facing: number, private maxPerSecond = 90) {
@@ -66,18 +78,44 @@ export class InputBuffer {
     if (this.window.length >= this.maxPerSecond) { this.rejected++; return false; }
     const input = sanitizeInput(raw);
     if (!input) { this.rejected++; return false; }
+    // Stamped inputs must move forward (no replays); unstamped ones are numbered here.
+    const stamp = (raw as { seq?: unknown }).seq;
+    let seq: number;
+    if (typeof stamp === 'number' && Number.isInteger(stamp)) {
+      if (stamp <= this.lastSeq) { this.rejected++; return false; }
+      seq = stamp;
+    } else seq = this.lastSeq + 1;
+    this.lastSeq = seq;
     this.window.push(now);
-    this.held = { move: input.move, facing: input.facing, guard: input.guard, guardLine: input.guardLine };
-    const shot: Partial<DuelistInput> = {};
-    for (const k of ['attack', 'technique', 'feint', 'parry', 'step', 'stance', 'draw'] as const) if (input[k] !== undefined) (shot as any)[k] = input[k];
-    if (Object.keys(shot).length && this.shots.length < 8) this.shots.push(shot);
+    this.queue.push({ seq, input });
     return true;
   }
 
-  /** The input for this tick: held state plus at most one queued intent. */
+  /** A new round: queued and held input are dropped; sequence numbers carry on. */
+  reset(facing: number): void {
+    this.queue = [];
+    this.held = { move: { x: 0, z: 0 }, facing, guard: false };
+    this.ack = this.lastSeq;
+  }
+
+  /** The input for this tick. */
   take(): DuelistInput {
-    const shot = this.shots.shift() ?? {};
-    return { ...this.held, ...shot };
+    while (this.queue.length > MAX_INPUT_LAG) {
+      const i = this.queue.findIndex((q, k) => k < this.queue.length - 1 && !hasShot(q.input));
+      if (i < 0) break;
+      this.queue.splice(i, 1);
+    }
+    const next = this.queue.shift();
+    if (!next) return { ...this.held, move: { ...this.held.move } };
+    this.ack = next.seq;
+    const i = next.input;
+    this.held = { move: i.move, facing: i.facing, guard: i.guard, guardLine: i.guardLine };
+    return i;
+  }
+
+  /** What continues when no input arrives (shared with clients so they can predict). */
+  get heldInput(): DuelistInput {
+    return { ...this.held, move: { ...this.held.move } };
   }
 }
 
@@ -88,4 +126,56 @@ export interface NetSnapshot {
   round: number;
   /** Fighter id → display name. */
   names: Record<string, string>;
+  /** Fighter id → sequence number of that player's last input applied to `state`. */
+  acks: Record<string, number>;
+  /** Fighter id → the held input that continues for them until their next one arrives. */
+  held: Record<string, DuelistInput>;
+}
+
+/**
+ * Client-side prediction for one fighter in a server-authoritative duel.
+ *
+ * Every local input is applied to a local copy of the duel immediately and remembered. Each
+ * server snapshot replaces the local copy with the server's truth, drops the inputs the server
+ * has acknowledged, and replays the rest, so your own fighter answers your hands at once and
+ * still ends up exactly where the server says. Other fighters are carried forward on their
+ * last held input. Events from the local copy are never shown as outcomes; only the server's are.
+ */
+export class Predictor {
+  readonly duel = new Duel();
+  private pending: { seq: number; input: DuelistInput }[] = [];
+  private seq = 0;
+  private others: Record<string, DuelistInput> = {};
+  /** Inputs sent but not yet acknowledged. */
+  get unacked(): number { return this.pending.length; }
+
+  constructor(readonly me: string) {}
+
+  /** Apply our input now, locally. Returns the stamped message to send. */
+  input(i: DuelistInput): DuelistInput & { seq: number } {
+    const msg = { ...i, seq: ++this.seq };
+    this.pending.push({ seq: msg.seq, input: i });
+    // A server that stops acknowledging is not caught up with forever (2 s of input).
+    if (this.pending.length > 120) this.pending.shift();
+    if (this.duel.get(this.me)) this.duel.step(this.inputsWith(i));
+    return msg;
+  }
+
+  /** Rewind to the server's state and replay what it has not seen. Returns how far our fighter was corrected (m). */
+  reconcile(s: NetSnapshot): number {
+    const before = this.duel.get(this.me);
+    const bx = before?.pos.x ?? 0, bz = before?.pos.z ?? 0;
+    this.duel.restore(s.state);
+    const ack = s.acks[this.me] ?? 0;
+    this.pending = this.pending.filter(p => p.seq > ack);
+    this.others = {};
+    for (const [id, inp] of Object.entries(s.held)) if (id !== this.me) this.others[id] = inp;
+    if (this.duel.get(this.me)) for (const p of this.pending) this.duel.step(this.inputsWith(p.input));
+    const after = this.duel.get(this.me);
+    return before && after ? Math.hypot(after.pos.x - bx, after.pos.z - bz) : 0;
+  }
+
+  private inputsWith(mine: DuelistInput): Record<string, DuelistInput> {
+    return { ...this.others, [this.me]: mine };
+  }
 }
