@@ -2,7 +2,7 @@
 // reached, swordsmen met, duels won and lost, blades forged, online duels). Nothing is
 // generated after the fact; each entry is added by the event it describes.
 
-export type JournalKind = 'place' | 'rival' | 'duel' | 'fall' | 'forge' | 'online';
+export type JournalKind = 'place' | 'rival' | 'duel' | 'fall' | 'forge' | 'online' | 'train';
 
 export interface JournalEntry {
     /** Wall-clock time (ms) the entry was written. */
@@ -51,5 +51,5 @@ export class Journal {
 
 function isEntry(e: unknown): e is JournalEntry {
     const x = e as JournalEntry;
-    return !!x && typeof x.t === 'number' && typeof x.text === 'string' && ['place', 'rival', 'duel', 'fall', 'forge', 'online'].includes(x.kind);
+    return !!x && typeof x.t === 'number' && typeof x.text === 'string' && ['place', 'rival', 'duel', 'fall', 'forge', 'online', 'train'].includes(x.kind);
 }

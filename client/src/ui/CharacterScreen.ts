@@ -3,6 +3,7 @@ import type { Weapon } from '../forge/RecipeManager';
 import { CharacterPortrait } from './CharacterPortrait';
 import { uiState } from './UIState';
 import type { JournalEntry } from '../world/Journal';
+import { MASTERY_USES, NODES, mastery, price, type WayNode, type WayState } from '../progression/Way';
 
 // Character screen: the figure on the left (drag to turn it), what you carry and know on the
 // right. Every value shown comes from the live game: the inventory, the sim's stance and
@@ -15,9 +16,12 @@ export interface CharacterSource {
     equip(index: number): void;
     rivals(): { name: string; title: string; place: string; record: { encounters: number; wins: number; falls: number }; dormant: boolean }[];
     journal(): JournalEntry[];
+    way(): WayState;
+    /** Spend insight; null on success, else why not. */
+    train(id: WayNode['id']): string | null;
 }
 
-const KIND_LABEL: Record<JournalEntry['kind'], string> = { place: 'Place', rival: 'Met', duel: 'Duel', fall: 'Fell', forge: 'Forge', online: 'Online' };
+const KIND_LABEL: Record<JournalEntry['kind'], string> = { place: 'Place', rival: 'Met', duel: 'Duel', fall: 'Fell', forge: 'Forge', online: 'Online', train: 'Training' };
 
 const STANCE_TEXT: Record<Stance, [string, string]> = {
     middle: ['Chūdan', 'The centre line. Quick thrusts, a wider parry window, no weakness to exploit.'],
@@ -51,6 +55,10 @@ const CSS = `
 #r-character .attrs em { font: italic calc(14px * var(--ui-scale)) var(--font-serif); color: var(--ivory-dim); }
 #r-character .tag { font: 500 calc(10px * var(--ui-scale)) var(--font-sans); letter-spacing: .25em; text-transform: uppercase; color: var(--ivory-faint); align-self: center; }
 #r-character .note { margin-top: 22px; }
+#r-character .way-head { display: flex; align-items: baseline; gap: 14px; padding-bottom: 8px; }
+#r-character .way-head .way-n { font: 400 calc(40px * var(--ui-scale)) var(--font-brush); color: var(--gold); }
+#r-character .item h3 .jp { font: italic 400 calc(14px * var(--ui-scale)) var(--font-serif); color: var(--ivory-faint); margin-left: 12px; letter-spacing: .02em; }
+#r-character .item button[disabled] { color: var(--ivory-faint); cursor: default; }
 `;
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -66,7 +74,7 @@ export class CharacterScreen {
     private page = h('div', 'page');
     private nav = h('nav');
     private portrait: CharacterPortrait | null = null;
-    private tab: 'gear' | 'stances' | 'techniques' | 'rivals' | 'journal' = 'gear';
+    private tab: 'gear' | 'stances' | 'way' | 'rivals' | 'journal' = 'gear';
     onClose: () => void = () => {};
 
     constructor(private source: CharacterSource) {
@@ -77,7 +85,7 @@ export class CharacterScreen {
         const caption = h('div', 'caption');
         caption.append(h('div', 'r-eyebrow', 'Wandering swordsman'), h('div', 'name', 'The Rōnin'));
         this.stage.appendChild(caption);
-        for (const [id, label] of [['gear', 'Gear'], ['stances', 'Stances'], ['techniques', 'Techniques'], ['rivals', 'Rivals'], ['journal', 'Journal']] as const) {
+        for (const [id, label] of [['gear', 'Gear'], ['stances', 'Stances'], ['way', 'The Way'], ['rivals', 'Rivals'], ['journal', 'Journal']] as const) {
             const b = h('button', '', label);
             b.type = 'button';
             b.setAttribute('role', 'tab');
@@ -180,19 +188,54 @@ export class CharacterScreen {
         return [...items, note];
     }
 
-    private techniques(): HTMLElement[] {
-        const ws = ATTACKS.wind_step;
-        const item = h('div', 'item is-active');
-        item.append(h('h3', '', 'Wind Step'), h('span', 'tag', 'Known'));
-        item.appendChild(h('p', 'r-body', 'A thrust that carries the whole body forward. It reaches from beyond where an opponent believes they are safe, and leaves you deep in their range if it misses.'));
-        const req = h('p', 'r-micro');
-        req.textContent = `Breath ${COST.windStep}  ·  composure, a little  ·  reach +${(ws.lungeWindup + ws.reachBonus).toFixed(1)} m  ·  long recovery`;
-        item.appendChild(req);
-        const key = h('p', 'r-micro');
-        key.innerHTML = 'Perform with <kbd class="r-key">C</kbd> or the middle mouse button.';
-        item.appendChild(key);
-        const pending = h('p', 'r-micro note', 'Other techniques are learned on the road. None are yet written down.');
-        return [item, pending];
+    /** Training: the body, the blade, and techniques. Everything here is physical. */
+    private way(): HTMLElement[] {
+        const w = this.source.way();
+        const out: HTMLElement[] = [];
+        const head = h('div', 'way-head');
+        head.append(h('span', 'r-eyebrow', 'Insight'), h('span', 'way-n', String(w.insight)), h('span', 'r-micro', `to spend  ·  ${w.earned} earned on the road  ·  won in duels; a first victory over a rival teaches the most`));
+        out.push(head);
+        const numeral = (n: number) => ['—', 'I', 'II', 'III'][n] ?? String(n);
+        for (const branch of ['Body', 'Blade', 'Technique'] as const) {
+            out.push(h('div', 'r-eyebrow note', branch === 'Body' ? 'The body' : branch === 'Blade' ? 'The blade' : 'Techniques'));
+            for (const node of NODES.filter(n => n.branch === branch)) {
+                const item = h('div', 'item');
+                const title = h('h3', '', node.name);
+                if (node.jp) title.appendChild(h('span', 'jp', node.jp));
+                const p = price(w, node);
+                let status: string;
+                if (node.kind === 'rank') status = `Rank ${numeral(w.ranks[node.id as keyof WayState['ranks']])} of III`;
+                else if (w.known.includes(node.id as never)) {
+                    const m = mastery(w, node.id as never);
+                    status = m >= 1 ? 'Mastered' : m >= 0.5 ? 'Seasoned' : m > 0 ? 'Practised' : 'Learned';
+                } else status = 'Not learned';
+                item.append(title, h('span', 'tag', status));
+                item.appendChild(h('p', 'r-body', node.text));
+                const foot = h('p', 'r-micro');
+                if (node.kind === 'technique' && w.known.includes(node.id as never)) {
+                    const uses = w.uses[node.id as never] ?? 0;
+                    foot.textContent = `${node.keys ? `${node.keys}  ·  ` : ''}landed ${Math.min(uses, MASTERY_USES)} of ${MASTERY_USES} times toward mastery (quicker and cheaper as it grows)`;
+                    item.appendChild(foot);
+                } else {
+                    if ('blocked' in p) foot.textContent = p.blocked;
+                    else {
+                        const b = h('button', '', `Train · ${p.cost} insight`);
+                        b.type = 'button';
+                        if (w.insight < p.cost) { b.disabled = true; b.title = 'Not enough insight yet'; }
+                        b.addEventListener('click', () => {
+                            const why = this.source.train(node.id);
+                            if (why) foot.textContent = why; else this.render();
+                        });
+                        foot.appendChild(b);
+                        if (node.keys && node.kind === 'technique') foot.appendChild(h('span', 'keys', `  ·  ${node.keys}`));
+                    }
+                    item.appendChild(foot);
+                }
+                out.push(item);
+            }
+        }
+        out.push(h('p', 'r-micro note', 'Conditioning is deliberately small: three ranks of anything are worth about a tenth. The duel is decided by your hands. Online duels use no conditioning, and every technique is open to both fighters.'));
+        return out;
     }
 
     private rivals(): HTMLElement[] {

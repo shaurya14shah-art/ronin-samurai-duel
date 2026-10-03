@@ -557,7 +557,9 @@ export function building(s: BuildingSpec): { group: THREE.Group; colliders: Coll
         const z = -D + (2 * D * i) / 12;
         outline.push([z, Math.max(0.02, eaveY + roofProfile(spec, Math.abs(z) / run) - spec.thickness - plate)]);
     }
-    for (const side of [-1, 1]) g.add(gableEnd(side * (W + 0.02), outline, plate, thatched ? p.darkWood : p.plaster));
+    // Gable infill only where the end wall is closed; an open shelter shows its roof timbers.
+    const closed = (k: WallKind | WallKind[]) => (Array.isArray(k) ? k.some(x => x !== 'open') : k !== 'open');
+    for (const side of [-1, 1]) if (closed(side < 0 ? s.left : s.right)) g.add(gableEnd(side * (W + 0.02), outline, plate, thatched ? p.darkWood : p.plaster));
     g.add(ridge(spec.length + 0.1, eaveY + rise + (thatched ? 0.12 : 0.04), thatched ? p.darkWood : p.tile, thatched ? 0.26 : 0.13, thatched ? null : p.tile));
     if (s.shrine) {
         // Katsuogi billets across the ridge and chigi boards crossing at each gable.

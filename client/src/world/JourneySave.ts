@@ -1,4 +1,5 @@
 import type { PlayerStats } from '../player/PlayerStats';
+import { freshWay, validateWay, type WayState } from '../progression/Way';
 import type { Weapon } from '../forge/RecipeManager';
 import { createForgedWeapon, type BladeGeometry } from '../forge/physics';
 import type { BlendedMetallurgy } from '../forge/materials';
@@ -15,6 +16,8 @@ export interface JourneyState {
     totalWorldTime: number;
     /** Where the body's resources stood. There are no levels or stat points: skill is the player's. */
     stats: { hp: number; stamina: number; composure: number };
+    /** Training: conditioning, blade proficiency, techniques and their mastery (progression/Way). */
+    way: WayState;
     weapons: Weapon[];
     activeIndex: number;
     rivals: Record<RivalId, RivalMemory>;
@@ -34,6 +37,7 @@ export function freshJourney(): JourneyState {
     return {
         version: 1, position: { x: 0, y: 1.7, z: 8 }, time: 0.85, totalWorldTime: 0,
         stats: { hp: 200, stamina: 100, composure: 200 },
+        way: freshWay(),
         weapons: [starterWeapon()], activeIndex: 0,
         rivals: Object.fromEntries(RIVAL_IDS.map(id => [id, { encounters: 0, wins: 0, falls: 0, defeatedUntil: 0 }])) as Record<RivalId, RivalMemory>
     };
@@ -74,6 +78,7 @@ export function validateJourney(value: unknown): JourneyState | null {
     result.stats.hp = number(stats.hp, 200, 0, 5000);
     result.stats.stamina = number(stats.stamina, 100, 0, 5000);
     result.stats.composure = number(stats.composure, 200, 0, 5000);
+    result.way = validateWay(data.way);
     const rawWeapons = Array.isArray(data.weapons) ? data.weapons.slice(0, 32) : [];
     result.weapons = rawWeapons.map(entry => equipment(entry) ?? starterWeapon());
     if (!result.weapons.length) result.weapons.push(starterWeapon());

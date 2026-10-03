@@ -13,6 +13,7 @@ import { ROUTES } from './Structures';
 import type { MapSource } from '../ui/MapScreen';
 import { formatRecord, type NetDuel } from '../net/NetDuel';
 import { Journal } from './Journal';
+import { NODES, earnOnline, earnWin, learn as learnWay, recordUse, toTraining, type WayNode, type WayState } from '../progression/Way';
 import { rememberRecord } from '../ui/MultiplayerScreen';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
@@ -121,7 +122,17 @@ export class WorldScene {
             uiState.cinematic(4.5);
             window.setTimeout(() => this.hud.showReveal('Duel complete', `${name} does not rise.`, '', 3.2), 1500);
             this.journal.add('duel', `${name} did not rise. You walked on.`);
+            // Insight: what the duel taught. A first victory over a rival teaches the most.
+            const site = LANDMARKS.find(l => l.rivalName === name);
+            if (site) {
+                const r = earnWin(this.journey.way, site.id);
+                this.journey.way = r.state;
+                this.journal.add('duel', `Learned from the duel with ${name}: ${r.gained} insight to spend on training.`);
+                this.saveJourney();
+            }
         };
+        this.director.trainingFor = () => toTraining(this.journey.way);
+        this.director.onTechniqueLanded = t => { this.journey.way = recordUse(this.journey.way, t); this.director.applyTraining(); };
         this.director.onEngage = (name, title) => {
             uiState.cinematic(3.2);
             this.hud.showReveal(name, title, 'A swordsman waits', 3);
@@ -145,6 +156,7 @@ export class WorldScene {
         this.inventorySystem.equipWeapon(this.journey.activeIndex);
 
         restoreResources(this.playerStats, this.journey);
+        this.director.applyTraining();
         this.interactableForge = new InteractableForge(() => this.openForge());
         this.interactableForge.getMesh().position.set(0, 0, 0);
         (window as any).__worldScene = this;
@@ -371,6 +383,7 @@ export class WorldScene {
             const youWon = r.winner === net.you;
             const other = net.names[net.opponentId ?? ''] ?? 'your opponent';
             this.journal.add('online', `${youWon ? 'Won' : 'Lost'} round ${r.round} of an online duel against ${other}.`);
+            if (youWon) { this.journey.way = earnOnline(this.journey.way); this.saveJourney(); }
             uiState.cinematic(4);
             window.setTimeout(() => this.hud.showReveal(youWon ? 'Duel complete' : 'You fall', youWon ? `${other} does not rise.` : `${other} stands. The next round begins.`, `Round ${r.round}`, 3), 1200);
         };
@@ -494,6 +507,21 @@ export class WorldScene {
         const t = this.terrain.sampleHeight(x, z);
         const built = this.structures?.walkHeight(x, z) ?? null;
         return built !== null ? Math.max(t, built) : t;
+    }
+
+    /** The player's training, for the Way screen. */
+    public get way(): WayState { return this.journey.way; }
+
+    /** Spend insight on training. Returns null on success or the reason it cannot be done. */
+    public train(id: WayNode['id']): string | null {
+        const r = learnWay(this.journey.way, id);
+        if (typeof r === 'string') return r;
+        this.journey.way = r;
+        this.director.applyTraining();
+        const node = NODES.find(n => n.id === id)!;
+        this.journal.add('train', node.kind === 'technique' ? `Learned ${node.name}${node.jp ? ` (${node.jp})` : ''}.` : `Trained ${node.name.toLowerCase()} to rank ${r.ranks[id as keyof WayState['ranks']]}.`);
+        this.saveJourney();
+        return null;
     }
 
     /** Colliders that never unload (courtyard, shrine, hamlet), in world space. */
@@ -985,6 +1013,7 @@ export class WorldScene {
         this.discovered.clear();
         try { localStorage.removeItem('ronin.discovered.v1'); } catch {}
         this.journal.clear();
+        this.director.applyTraining();
         this.restoring = false;
         storeJourney(this.journey);
     }

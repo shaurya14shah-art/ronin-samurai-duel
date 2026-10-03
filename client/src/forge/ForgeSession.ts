@@ -20,11 +20,16 @@ const STEPS: { id: Step; label: string; kanji: string }[] = [
 ];
 
 const STEELS = ['tamahagane', 'folded_river_steel', 'white_paper_steel', 'meteoric_iron'];
-const LENGTHS = [
-    { cm: 60, label: 'Short', note: 'Quick in close quarters; you must step in to reach.' },
-    { cm: 72, label: 'Measured', note: 'The classic length. Nothing to prove.' },
-    { cm: 82, label: 'Long', note: 'Reaches first. Heavier to recover.' },
-];
+/**
+ * Sword types: real Japanese forms, each a length, a handle and a mass (the forge's physics
+ * weighs the result). Long and short blade training (The Way) applies to them in a duel.
+ */
+const SWORD_TYPES = [
+    { id: 'wakizashi', label: 'Wakizashi', cm: 52, tsuka: 18, width: 0.92, sori: 1.1, note: 'The short companion sword. Quick to parry, and a short-blade fighter parries quicker still; you must step inside to reach.' },
+    { id: 'uchigatana', label: 'Uchigatana', cm: 72, tsuka: 26, width: 1, sori: 1.8, note: 'The katana worn edge-up through the belt. The measured length: nothing to prove.' },
+    { id: 'tachi', label: 'Tachi', cm: 78, tsuka: 27, width: 1.02, sori: 2.6, note: 'The older slung sword: longer, deeply curved near the hilt. Draws through a cut.' },
+    { id: 'nodachi', label: 'Nodachi', cm: 98, tsuka: 38, width: 1.12, sori: 2.6, note: 'The great field sword. Reaches first and lands heavy, but its weight slows every swing unless trained for it.' },
+] as const;
 const CURVES = [
     { sori: 1.1, label: 'Shallow', note: 'Straighter: thrusts run true.' },
     { sori: 1.8, label: 'Torii', note: 'The balanced curve of a working blade.' },
@@ -113,6 +118,7 @@ export class ForgeSession {
     private step: Step = 'steel';
     private steel = 'tamahagane';
     private lengthCm = 72;
+    private swordType: (typeof SWORD_TYPES)[number] = SWORD_TYPES[1];
     private sori = 1.8;
     private hamon: BladeGeometry['hamonPattern'] = 'notare';
     private tsuba: BladeGeometry['tsubaStyle'] = 'iron_mokko';
@@ -197,9 +203,9 @@ export class ForgeSession {
         const k = this.lengthCm / 72;
         return {
             bladeLength: this.lengthCm, curvature: this.sori,
-            baseWidth: +(3.1 * Math.pow(k, 0.35)).toFixed(2), tipWidth: +(2.15 * Math.pow(k, 0.3)).toFixed(2),
-            baseThickness: 0.75, tipThickness: 0.45,
-            tsukaLength: this.lengthCm >= 80 ? 30 : this.lengthCm <= 62 ? 22 : 26,
+            baseWidth: +(3.1 * Math.pow(k, 0.35) * this.swordType.width).toFixed(2), tipWidth: +(2.15 * Math.pow(k, 0.3) * this.swordType.width).toFixed(2),
+            baseThickness: +(0.75 * this.swordType.width).toFixed(2), tipThickness: 0.45,
+            tsukaLength: this.swordType.tsuka,
             balanceShift: 0, hamonPattern: this.hamon, tsubaStyle: this.tsuba, tsukaWrapColor: this.wrap,
         };
     }
@@ -401,7 +407,7 @@ export class ForgeSession {
 
     private pageForm(): void {
         if (!this.blade) this.rebuildBlade();
-        this.head('Draw out the form', 'Length decides who reaches first. The curve decides how a cut travels.');
+        this.head('Draw out the form', 'The kind of sword decides its length and weight; the curve decides how a cut travels.');
         const group = (label: string, items: { label: string; on: boolean; note?: string; click: () => void }[]) => {
             const g = el('div', 'group');
             g.appendChild(el('div', 'r-eyebrow', label));
@@ -419,7 +425,7 @@ export class ForgeSession {
             return g;
         };
         this.panel.append(
-            group('Length', LENGTHS.map(l => ({ label: `${l.label} · ${l.cm} cm`, on: l.cm === this.lengthCm, note: l.note, click: () => { this.lengthCm = l.cm; } }))),
+            group('Sword', SWORD_TYPES.map(t => ({ label: `${t.label} · ${t.cm} cm`, on: t.id === this.swordType.id, note: t.note, click: () => { this.swordType = t; this.lengthCm = t.cm; this.sori = t.sori; } }))),
             group('Curve', CURVES.map(c => ({ label: c.label, on: c.sori === this.sori, note: c.note, click: () => { this.sori = c.sori; } }))),
             group('Temper line', HAMON.map(h => ({ label: HAMON_WORD[h], on: h === this.hamon, click: () => { this.hamon = h; } }))),
         );
@@ -490,7 +496,7 @@ export class ForgeSession {
         const facts = el('div', 'facts');
         const fact = (k: string, v: string) => facts.append(el('span', '', k), el('span', '', v));
         fact('Steel', FORGE_MATERIALS[this.steel]?.name ?? this.steel);
-        fact('Reach', `${this.lengthCm} cm — ${this.lengthCm >= 80 ? 'you will reach first' : this.lengthCm <= 62 ? 'you must close the distance' : 'measured'}`);
+        fact('Form', `${this.swordType.label}, ${this.lengthCm} cm — ${this.lengthCm >= 80 ? 'you will reach first' : this.lengthCm <= 62 ? 'you must close the distance' : 'measured'}`);
         if (Number.isFinite(st.weightKg)) fact('Weight', `${st.weightKg.toFixed(2)} kg — ${st.weightKg > 1.4 ? 'heavy in the hand' : st.weightKg > 1.05 ? 'balanced' : 'light and quick'}`);
         fact('Temper', this.temper ? { true: 'true: hard edge, living spine', soft: 'soft and forgiving', brittle: 'hard and brittle' }[this.temper.quality] : 'untempered');
         fact('Curve', CURVES.find(c => c.sori === this.sori)?.label ?? '');
@@ -503,7 +509,7 @@ export class ForgeSession {
 
     private suggestName(): string {
         const steel = { tamahagane: 'Izumo', folded_river_steel: 'River', white_paper_steel: 'White Paper', meteoric_iron: 'Hida' }[this.steel] ?? 'Mountain';
-        const form = this.lengthCm >= 80 ? 'Long Blade' : this.lengthCm <= 62 ? 'Short Blade' : 'Katana';
+        const form = this.swordType.label;
         return `${steel} ${form}`;
     }
 

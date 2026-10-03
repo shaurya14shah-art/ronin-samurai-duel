@@ -123,6 +123,8 @@ class Game {
             equip: i => this.world.getInventory().equipWeapon(i),
             rivals: () => director().rivalRecords(),
             journal: () => this.world.journal.entries(),
+            way: () => this.world.way,
+            train: id => this.world.train(id),
         });
         this.character.onClose = () => this.closeSub();
         this.settingsScreen = new SettingsScreen();

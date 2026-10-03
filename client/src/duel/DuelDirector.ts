@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
-    DT, Duel, DuelAI, PERSONALITIES, Predictor, freshMemory, idleInput, seededRandom, yawTo,
-    type Duelist, type DuelEvent, type DuelistInput, type NetSnapshot, type PersonalityName, type RivalMemory as Mind,
+    DT, Duel, DuelAI, PERSONALITIES, Predictor, cleanTraining, untrained, freshMemory, idleInput, seededRandom, yawTo,
+    type Duelist, type DuelEvent, type DuelistInput, type NetSnapshot, type PersonalityName, type TechniqueId, type Training, type RivalMemory as Mind,
 } from '@ronin/combat';
 import type { InputSystem } from '../core/InputSystem';
 import type { FirstPersonController } from '../player/FirstPersonController';
@@ -63,6 +63,18 @@ interface Site extends RivalSiteConfig {
     engagedAt: number;
 }
 
+/**
+ * The rivals are trained swordsmen: each has the conditioning and techniques of their way of
+ * fighting (and uses them; see ai.ts). Beating them is how the player earns the same.
+ */
+const RIVAL_TRAINING: Record<PersonalityName, Partial<Training>> = {
+    patient: { defence: 2, endurance: 1, known: ['wind_step', 'maki_otoshi'] },
+    aggressive: { strength: 2, footwork: 1, known: ['wind_step', 'kesa_giri'] },
+    counter: { footwork: 2, defence: 1, known: ['wind_step', 'void_step'] },
+    survivor: { endurance: 2, strength: 1, known: ['wind_step', 'iai', 'kesa_giri'] },
+    teacher: { strength: 1, endurance: 1, defence: 1, footwork: 1, known: ['wind_step', 'iai', 'kesa_giri', 'void_step', 'maki_otoshi'] },
+};
+
 function hashId(id: string): number {
     let h = 2166136261;
     for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
@@ -97,6 +109,11 @@ export class DuelDirector {
     private foe?: Swordsman;
     private foePos = { x: 0, z: 0 };
     private pred: Predictor | null = null;
+    /** The player's training (set by the world from the saved Way). */
+    public trainingFor: () => Training = untrained;
+    /** A known technique of the player's landed (for mastery). */
+    public onTechniqueLanded?: (t: TechniqueId) => void;
+    private voidAt = -99;
     /** Visual offset left by a prediction correction; it decays so the camera never jumps. */
     private corr = { x: 0, z: 0 };
     private netSince = 0;
@@ -117,7 +134,7 @@ export class DuelDirector {
         this.sword = new PlayerSword(camera);
         this.intent = new PlayerIntent(input);
         const p = controller().object.position;
-        this.duel.add(PLAYER_ID, { x: p.x, z: p.z }, controller().getYaw() + Math.PI, { drawn: false });
+        this.duel.add(PLAYER_ID, { x: p.x, z: p.z }, controller().getYaw() + Math.PI, { drawn: false, training: this.trainingFor() });
         this.sword.reset(true);
     }
 
@@ -144,9 +161,16 @@ export class DuelDirector {
         this.spawnRival(this.sites[this.sites.length - 1]);
     }
 
+    /** Bring the player's body up to date with their training (offline only: online is skill alone). */
+    public applyTraining(): void {
+        if (this.net) return;
+        const me = this.localDuel?.get(PLAYER_ID) ?? this.duel.get(PLAYER_ID);
+        if (me) me.training = cleanTraining(this.trainingFor());
+    }
+
     private spawnRival(site: Site): void {
         this.duel.remove(site.id);
-        const d = this.duel.add(site.id, { x: site.x, z: site.z }, 0, { drawn: false });
+        const d = this.duel.add(site.id, { x: site.x, z: site.z }, 0, { drawn: false, training: RIVAL_TRAINING[site.personality] });
         site.figure.visible = this.worldTime >= site.record.defeatedUntil;
         site.ai = null;
         site.figure.sync(d, this.ground(site.x, site.z), 0);
@@ -212,6 +236,7 @@ export class DuelDirector {
         const inputs: Record<string, DuelistInput> = {
             [PLAYER_ID]: this.intent.build(ctl.getYaw() + Math.PI, me.stance),
         };
+        if (inputs[PLAYER_ID].technique === 'void_step') this.voidAt = this.worldTime;
         if (!this.ownsPlayer) {
             // Walking freely: the walker owns position; keep only blade intents.
             const p = inputs[PLAYER_ID];
@@ -300,6 +325,12 @@ export class DuelDirector {
                     this.sinceThreat = 0;
                     this.sword.impact(0.6);
                 } else if (mine) {
+                    // Mastery: a known technique that lands counts as practice.
+                    const me = this.duel.get(this.meId);
+                    const t: TechniqueId | null = e.kind === 'wind_step' || e.kind === 'kesa_giri' ? e.kind
+                        : e.kind === 'draw_cut' && me?.training.known.includes('iai') ? 'iai'
+                        : e.kind === 'thrust' && this.worldTime - this.voidAt < 0.9 ? 'void_step' : null;
+                    if (t && !this.net) this.onTechniqueLanded?.(t);
                     this.sword.impact(e.contact === 'jammed' ? 1.4 : 0.8);
                     feedback('hit');
                     ctl.addCamKick(0, 0, e.contact === 'jammed' ? -0.03 : 0.02);
@@ -315,6 +346,8 @@ export class DuelDirector {
                 if (atMe) ctl.addCamShake(0.03, 0.03, 0.02);
                 break;
             case 'parry':
+                // In a parry event `a` is the one who parried.
+                if (mine && e.kind === 'maki_otoshi' && !this.net) this.onTechniqueLanded?.('maki_otoshi');
                 if (mine || atMe) feedback('parry');
                 if (atMe) ctl.addCamShake(0.02, 0.02, 0.02);
                 break;
@@ -472,7 +505,7 @@ export class DuelDirector {
         const ctl = this.controller();
         this.duel.remove(PLAYER_ID);
         const p = ctl.object.position;
-        const me = this.duel.add(PLAYER_ID, { x: p.x, z: p.z }, ctl.getYaw() + Math.PI, { drawn: false });
+        const me = this.duel.add(PLAYER_ID, { x: p.x, z: p.z }, ctl.getYaw() + Math.PI, { drawn: false, training: this.trainingFor() });
         me.bladeLength = THREE.MathUtils.clamp(this.sword.bladeLength, 0.5, 1.3);
         me.bladeMass = this.bladeMass;
         this.sword.reset(true);
