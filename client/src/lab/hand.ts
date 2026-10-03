@@ -24,6 +24,7 @@ const sword = createProceduralSwordMesh(
     { density: 7.85, carbonContent: 0.75, tensileStrength: 1250, toughness: 80, hardnessHRC: 62, resonanceDampening: 78, baseColor: '#dce4ed', luster: 0.85, grainTexture: 'folded', foldCount: 10, effectiveLayers: 1024 },
 );
 scene.add(sword);
+if (new URLSearchParams(location.search).has('nosword')) sword.visible = false;
 const skin = skinMaterial(0xb68466);
 const right = makeHand(skin);
 right.position.set(0, 0, -0.045);

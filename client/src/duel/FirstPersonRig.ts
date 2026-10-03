@@ -151,8 +151,8 @@ class Arm {
         upperGeo.translate(0, 0.5, 0);
         this.upper = new THREE.Mesh(upperGeo, cloth);
         // Elbow (y = 0) to wrist (y = 1): full at the muscle belly, narrowing to the wrist.
-        const foreGeo = lathe([[0.0, 0], [0.036, 0.02], [0.043, 0.22], [0.04, 0.45], [0.032, 0.72], [0.025, 0.93], [0.024, 1]], 32);
-        foreGeo.scale(1, 1, 0.78);
+        const foreGeo = lathe([[0.0, 0], [0.03, 0.02], [0.036, 0.2], [0.034, 0.45], [0.028, 0.72], [0.021, 0.92], [0.0195, 1]], 40);
+        foreGeo.scale(1, 1, 0.82);
         tintForearm(foreGeo);
         this.fore = new THREE.Mesh(foreGeo, skin);
         // The wide kimono sleeve hangs open around the forearm.
