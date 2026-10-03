@@ -274,7 +274,7 @@ export class Structures {
     private buildPaths(): void {
         const path = this.anchor(0, 0, false);
         const dirt = this.material(0x8a7355);
-        const routes = [[[0, -10], [-4, -26], [-38, -24], [-70, -2]], [[10, 0], [28, -3], [44, -24], [55, -51]]];
+        const routes = ROUTES;
         for (const route of routes) {
             for (let j = 1; j < route.length; j++) {
                 const [ax, az] = route[j - 1], [bx, bz] = route[j];
@@ -331,3 +331,6 @@ export class Structures {
         this.root.clear();
     }
 }
+
+/** Worn footpaths from the courtyard (x, z waypoints). Also drawn on the map. */
+export const ROUTES: number[][][] = [[[0, -10], [-4, -26], [-38, -24], [-70, -2]], [[10, 0], [28, -3], [44, -24], [55, -51]]];

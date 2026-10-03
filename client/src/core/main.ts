@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { PhotoMode } from '../ui/PhotoMode';
+import { MapScreen } from '../ui/MapScreen';
 import { MangaGradeShader } from '../world/manga-grade';
 import { uiState } from '../ui/UIState';
 import { settings } from '../ui/Settings';
@@ -39,6 +40,7 @@ class Game {
     private playing = false;
     private bokeh!: BokehPass;
     private photo!: PhotoMode;
+    private map!: MapScreen;
 
     constructor() {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -95,6 +97,7 @@ class Game {
         ]);
         this.pause = new PauseScreen([
             { label: 'Resume', action: () => this.resume() },
+            { label: 'Map', action: () => this.openSub('map', 'pause') },
             { label: 'Character', action: () => this.openSub('character', 'pause') },
             { label: 'Settings', action: () => this.openSub('settings', 'pause') },
             { label: 'Photo mode', action: () => { this.pause.close(); this.openPhoto(); } },
@@ -120,6 +123,8 @@ class Game {
         this.title.open();
         this.photo = new PhotoMode(this.world, this.camera, this.renderer, this.bokeh);
         this.photo.onClose = () => this.resume();
+        this.map = new MapScreen(this.world.mapSource());
+        this.map.onClose = () => this.closeSub();
 
         window.addEventListener('keydown', e => this.onKey(e));
         this.input.on('pointerlockchange', (locked: boolean) => {
@@ -142,7 +147,7 @@ class Game {
             return;
         }
         if (e.code === 'Escape') {
-            if (this.character.isOpen || this.settingsScreen.isOpen) { this.closeSub(); return; }
+            if (this.character.isOpen || this.settingsScreen.isOpen || this.map.isOpen) { this.closeSub(); return; }
             if (this.pause.isOpen) { this.resume(); return; }
             if (this.playing) this.openPause();
             return;
@@ -153,6 +158,14 @@ class Game {
             this.openPhoto();
             return;
         }
+        if (this.playing && !uiState.blocking && e.code === 'KeyM') {
+            e.preventDefault();
+            this.input.exitPointerLock();
+            this.playing = false;
+            this.openSub('map', 'pause', false);
+            return;
+        }
+        if (this.map.isOpen && e.code === 'KeyM') { this.closeSub(); return; }
         if (this.playing && !uiState.blocking && (e.code === 'Tab' || e.code === 'KeyI')) {
             e.preventDefault();
             this.input.exitPointerLock();
@@ -200,15 +213,16 @@ class Game {
         this.title.ready();
     }
 
-    private openSub(which: 'character' | 'settings', from: 'title' | 'pause', closeFrom = true): void {
+    private openSub(which: 'character' | 'settings' | 'map', from: 'title' | 'pause', closeFrom = true): void {
         this.returnTo = from;
         if (closeFrom) (from === 'title' ? this.title : this.pause).close();
-        (which === 'character' ? this.character : this.settingsScreen).open();
+        ({ character: this.character, settings: this.settingsScreen, map: this.map })[which].open();
     }
 
     private closeSub(): void {
         if (this.character.isOpen) this.character.close();
         if (this.settingsScreen.isOpen) this.settingsScreen.close();
+        if (this.map.isOpen) this.map.close();
         if (this.returnTo === 'title') { this.title.open(); this.title.ready(); } else this.pause.open();
     }
 
@@ -233,6 +247,7 @@ class Game {
         this.photo.update(dt);
         this.world.update(frozen ? 0 : dt);
         this.character.update(dt);
+        this.map.update();
         if (this.portrait && this.playing) this.portrait.update(this.world.getDirector().player, dt);
         this.input.postUpdate();
 

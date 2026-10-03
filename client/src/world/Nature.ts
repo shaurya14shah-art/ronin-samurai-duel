@@ -30,7 +30,9 @@ function fbm(x: number, z: number, octaves = 5): number {
  * western meadow from the courtyard toward the Evening Bell Shrine and the setting sun.
  */
 export function isMeadow(x: number, z: number): boolean {
-    if (x < -14 && x > -150 && z > -4 && z < 56) return true;
+    // The western meadow, with a ragged natural edge rather than a ruled one.
+    const n = (fbm(x * 0.05, z * 0.05, 3) - 0.5) * 14;
+    if (x < -14 + n && x > -150 && z > -4 + n && z < 56 - n) return true;
     return fbm(x * 0.011 + 5, z * 0.011 - 3, 3) > 0.56;
 }
 

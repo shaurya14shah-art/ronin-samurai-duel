@@ -8,6 +8,9 @@ import { Hud, type Objective, type Prompt } from '../ui/Hud';
 import { Swordsman } from '../characters/Swordsman';
 import { PLAYER_LOOK } from '../ui/CharacterPortrait';
 import { DuelDirector } from '../duel/DuelDirector';
+import { LANDMARKS } from './Landmarks';
+import { ROUTES } from './Structures';
+import type { MapSource } from '../ui/MapScreen';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
@@ -29,13 +32,7 @@ import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase,
 import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
 import { makeBambooTexture } from './textures';
 
-const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; x: number; z: number; personality: PersonalityName; robe: number; hakama: number }[] = [
-    { id: 'shrine', name: 'Evening Bell Shrine', rivalName: 'Ren of the Bell', title: 'The one who waits', x: -70, z: 16, personality: 'patient', robe: 0x2a3346, hakama: 0x2c2c30 },
-    { id: 'hamlet', name: 'Reed Hamlet', rivalName: 'Aya of the Reeds', title: 'The pressing tide', x: 55, z: -44, personality: 'aggressive', robe: 0x4a2a24, hakama: 0x2a2420 },
-    { id: 'bridge', name: 'Old Stone Crossing', rivalName: 'Jiro of the Crossing', title: 'The empty hand', x: 76, z: 10, personality: 'counter', robe: 0x3a3a36, hakama: 0x1e1e20 },
-    { id: 'battlefield', name: 'Field of Quiet Banners', rivalName: 'Sora of the Banners', title: 'The last one standing', x: 0, z: 78, personality: 'survivor', robe: 0x4a4430, hakama: 0x34302a },
-    { id: 'bamboo', name: 'Whispering Bamboo', rivalName: 'Kaede of the Grove', title: 'The patient teacher', x: 0, z: -70, personality: 'teacher', robe: 0x24342c, hakama: 0x23262a },
-];
+
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
 type Outcome = 'death';
 /** Late afternoon: long warm light for the title screen. */
@@ -58,6 +55,8 @@ export class WorldScene {
     private titleTime = 0;
     private heldTime: number | null = null;
     private photoMode = false;
+    private groveTrees: { x: number; z: number }[] = [];
+    private discovered = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('ronin.discovered.v1') ?? '[]'); } catch { return []; } })());
     private heldWeather: Weather | null = null;
     private titleAssets?: Awaited<ReturnType<typeof loadSwordsmanAssets>>;
     private lastPlace = '';
@@ -585,6 +584,7 @@ export class WorldScene {
             const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
             if (!isMeadow(x, z)) grove.push({ x, z, y: this.terrain.sampleHeight(x, z), height: 7 + (i % 5) });
         }
+        this.groveTrees = grove;
         this.scene.add(plantCedars(grove));
         bamboo.castShadow = true;
         bamboo.receiveShadow = true;
@@ -720,6 +720,7 @@ export class WorldScene {
         this.interactableForge.update(this.firstPersonController.object.position, dt);
         this.updateLighting(dt);
         this.revealPlace();
+        this.discover();
         this.updateNature(dt, this.camera.position);
         this.chunkTimer += dt;
         if (this.chunkTimer >= 0.2) {
@@ -763,6 +764,46 @@ export class WorldScene {
         this.grass?.update(dt, at, wind);
         const fog = this.atmosphere?.getFogState();
         if (fog && this.mountains) this.mountains.update(at, fog.background.clone().lerp(fog.color, 0.4));
+    }
+
+    /** Reaching a named place marks it on the map for good. */
+    private discover(): void {
+        const p = this.firstPersonController.object.position;
+        for (const l of LANDMARKS) {
+            if (!this.discovered.has(l.id) && Math.hypot(p.x - l.x, p.z - l.z) < 30) {
+                this.discovered.add(l.id);
+                try { localStorage.setItem('ronin.discovered.v1', JSON.stringify([...this.discovered])); } catch { /* private mode */ }
+            }
+        }
+    }
+
+    /** Everything the map draws, from the world's own data. */
+    public mapSource(): MapSource {
+        return {
+            height: (x, z) => this.terrain.sampleHeight(x, z),
+            meadow: (x, z) => isMeadow(x, z),
+            routes: () => ROUTES,
+            discovered: () => this.discovered,
+            player: () => {
+                const p = this.firstPersonController.object.position;
+                return { x: p.x, z: p.z, yaw: this.firstPersonController.getYaw() };
+            },
+            rival: id => {
+                const r = this.journey.rivals[id as RivalId];
+                const rec = this.director.rivalRecords().find(x => x.name === LANDMARKS.find(l => l.id === id)?.rivalName);
+                return r ? { encounters: rec?.encounters ?? r.encounters, wins: r.wins, falls: r.falls, dormant: rec?.dormant ?? false } : null;
+            },
+            trees: (minX, minZ, maxX, maxZ) => {
+                const out: { x: number; z: number }[] = [];
+                const size = this.terrain.chunkSize;
+                for (let cx = Math.floor(minX / size + 0.5); cx <= Math.floor(maxX / size + 0.5); cx++) {
+                    for (let cz = Math.floor(minZ / size + 0.5); cz <= Math.floor(maxZ / size + 0.5); cz++) {
+                        this.terrain.vegetation(cx, cz).forEach((t, i) => { if (i % 2 === 0 && !isMeadow(t.x, t.z)) out.push(t); });
+                    }
+                }
+                return [...out, ...this.groveTrees];
+            },
+        };
     }
 
     /** A new place is named once, in brush, as the player arrives. */
