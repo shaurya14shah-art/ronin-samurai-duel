@@ -91,8 +91,11 @@ export class EnvironmentManager {
         this.directionalLight = new THREE.DirectionalLight(0xe0eaff, 1.2);
         this.directionalLight.position.set(40, 80, 40);
         this.directionalLight.castShadow = true;
-        this.directionalLight.shadow.mapSize.width = 1024;
-        this.directionalLight.shadow.mapSize.height = 1024;
+        // Bias against acne on the long low-sun shadows across rolling terrain.
+        this.directionalLight.shadow.bias = -0.0006;
+        this.directionalLight.shadow.normalBias = 0.06;
+        this.directionalLight.shadow.mapSize.width = 2048;
+        this.directionalLight.shadow.mapSize.height = 2048;
         this.directionalLight.shadow.camera.near = 1.0;
         this.directionalLight.shadow.camera.far = 160;
         

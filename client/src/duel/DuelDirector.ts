@@ -25,6 +25,19 @@ const RELEASE_AT = 24;
 const DUEL_SPACE = 6;
 const DORMANT_FOR = 2400;
 
+export interface RivalView {
+    name: string;
+    title: string;
+    distance: number;
+    exertion: number;
+    engaged: boolean;
+    vitality: number;
+    posture: number;
+    drawn: boolean;
+    /** Seconds since the duel began. */
+    since: number;
+}
+
 export interface RivalSiteConfig {
     id: string;
     name: string;
@@ -46,6 +59,7 @@ interface Site extends RivalSiteConfig {
     mind: Mind;
     ai: DuelAI | null;
     record: RivalRecord;
+    engagedAt: number;
 }
 
 function hashId(id: string): number {
@@ -76,6 +90,8 @@ export class DuelDirector {
     private sinceThreat = 99;
     private feedbackDir = new THREE.Vector3();
     public ownsPlayer = false;
+    /** A rival has noticed the player and the duel begins (name, epithet). */
+    public onEngage?: (name: string, title: string) => void;
     private firstSync = new Set<string>();
 
     constructor(
@@ -111,7 +127,7 @@ export class DuelDirector {
         const figure = new Swordsman(assets, look);
         this.scene.add(figure);
         const mind = this.minds[cfg.id] ?? freshMemory();
-        this.sites.push({ ...cfg, figure, mind, ai: null, record });
+        this.sites.push({ ...cfg, figure, mind, ai: null, record, engagedAt: 0 });
         this.spawnRival(this.sites[this.sites.length - 1]);
     }
 
@@ -232,6 +248,8 @@ export class DuelDirector {
             // The courtyard around the forge is neutral ground.
             const sanctuary = Math.hypot(me.pos.x, me.pos.z) < 14;
             if (!site.ai && distance < ENGAGE_AT && !sanctuary && me.phase !== 'dead') {
+                this.onEngage?.(site.rivalName, site.title ?? '');
+                site.engagedAt = this.worldTime;
                 site.ai = new DuelAI(site.id, PLAYER_ID, PERSONALITIES[site.personality], site.mind, seededRandom(hashId(site.id) + site.mind.encounters));
                 site.record.encounters = site.mind.encounters + 1;
             } else if (site.ai && (distance > RELEASE_AT || sanctuary)) {
@@ -356,16 +374,26 @@ export class DuelDirector {
         return { drawn: me.drawn, phase: me.phase, guarding: me.guarding };
     }
 
-    /** Nearest visible rival: for breathing audio and status lines. */
-    public nearestRival(): { name: string; distance: number; exertion: number; engaged: boolean } | null {
+    /** Nearest visible rival: for breathing audio, status lines and the duel HUD. */
+    public nearestRival(): RivalView | null {
         const me = this.player;
-        let best: { name: string; distance: number; exertion: number; engaged: boolean } | null = null;
+        let best: RivalView | null = null;
         for (const site of this.sites) {
             const d = this.duel.get(site.id);
             if (!d || !site.figure.visible || d.phase === 'dead') continue;
             const distance = Math.hypot(me.pos.x - d.pos.x, me.pos.z - d.pos.z);
-            if (!best || distance < best.distance) best = { name: site.rivalName, distance, exertion: 1 - d.stamina / 100, engaged: site.ai !== null };
+            if (!best || distance < best.distance) {
+                best = {
+                    name: site.rivalName, title: site.title ?? '', distance, exertion: 1 - d.stamina / 100, engaged: site.ai !== null,
+                    vitality: d.vitality / 100, posture: d.posture / 100, drawn: d.drawn, since: this.worldTime - site.engagedAt,
+                };
+            }
         }
         return best;
+    }
+
+    /** Every rival's standing with the player, for the journal. */
+    public rivalRecords(): { name: string; title: string; place: string; record: RivalRecord; encounters: number; dormant: boolean }[] {
+        return this.sites.map(s => ({ name: s.rivalName, title: s.title ?? '', place: s.name, record: s.record, encounters: s.mind.encounters, dormant: this.worldTime < s.record.defeatedUntil }));
     }
 }

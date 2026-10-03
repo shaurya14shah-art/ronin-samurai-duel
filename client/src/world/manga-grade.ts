@@ -11,7 +11,7 @@ export const MangaGradeShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
     uVignette: { value: 1.15 },
-    uGrain: { value: 0.055 },
+    uGrain: { value: 0.025 },
     uDamage: { value: 0 },
     uFlash: { value: 0 },
     uFocus: { value: 0 },
@@ -37,41 +37,32 @@ export const MangaGradeShader = {
       vec2 uv = vUv;
       vec2 c = uv - 0.5;
       float r2 = dot(c, c);
+      // Linear HDR in (OutputPass tone-maps afterwards): keep everything finite and positive.
+      vec3 col = max(texture2D(tDiffuse, uv).rgb, vec3(0.0));
 
-      // Chromatic aberration grows toward the edges
-      float ca = (0.0016 + uFocus * 0.004) * (0.25 + r2 * 3.2);
-      vec3 col;
-      col.r = texture2D(tDiffuse, uv + c * ca).r;
-      col.g = texture2D(tDiffuse, uv).g;
-      col.b = texture2D(tDiffuse, uv - c * ca).b;
-
-      // Inky contrast & cool desaturation
-      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      // Restrained grade: a little desaturation, cool shadows, warm highlights.
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(lum), col, uSat);
-
-      // Deep cool inky shadows, subtle moonlight highlights
-      col *= mix(vec3(0.82, 0.92, 1.12), vec3(1.08, 1.02, 0.94), smoothstep(0.05, 0.75, lum));
-      col = pow(col, vec3(1.04, 1.0, 0.98));
+      col *= mix(vec3(0.9, 0.96, 1.06), vec3(1.05, 1.01, 0.95), smoothstep(0.05, 0.9, lum));
 
       // Vignette
-      float v = smoothstep(0.95, 0.22, r2 * uVignette * 2.0);
-      col *= mix(0.30, 1.0, v);
+      float v = 1.0 - smoothstep(0.22, 0.95, r2 * uVignette * 2.0);
+      col *= mix(0.45, 1.0, v);
 
-      // Damage: inky dark crimson creeping from the edges
+      // Damage: dark red creeping from the edges
       if (uDamage > 0.001) {
         float edge = smoothstep(0.02, 0.42, r2);
-        col = mix(col, vec3(0.42, 0.02, 0.03), edge * uDamage * 0.85);
-        col.r += uDamage * 0.05;
+        col = mix(col, vec3(0.25, 0.015, 0.02), edge * uDamage * 0.8);
       }
 
-      // Deflect / clash flash
-      col += vec3(0.85, 0.95, 1.2) * uFlash * (0.35 + 0.65 * (1.0 - r2 * 2.0));
+      // Parry / clash flash
+      col += vec3(0.85, 0.95, 1.1) * uFlash * 0.6 * (0.35 + 0.65 * (1.0 - r2 * 2.0));
 
-      // Film grain (manga ink texture)
+      // Fine film grain
       float g = hash(uv * vec2(1920.0, 1080.0) + uTime);
-      col += (g - 0.5) * uGrain;
+      col += (g - 0.5) * uGrain * (0.3 + lum);
 
-      gl_FragColor = vec4(col, 1.0);
+      gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
     }
   `,
 };

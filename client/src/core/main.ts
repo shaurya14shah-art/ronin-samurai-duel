@@ -1,86 +1,120 @@
 import * as THREE from 'three';
 import '../index.css';
+import '../ui/theme.css';
 import { WorldScene } from '../world/WorldScene';
 import { InputSystem } from './InputSystem';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { MangaGradeShader } from '../world/manga-grade';
+import { uiState } from '../ui/UIState';
+import { settings } from '../ui/Settings';
+import { TitleScreen, PauseScreen, DeathScreen } from '../ui/Screens';
+import { CharacterScreen } from '../ui/CharacterScreen';
+import { SettingsScreen } from '../ui/SettingsScreen';
+import { CharacterPortrait } from '../ui/CharacterPortrait';
 
 class Game {
     private renderer: THREE.WebGLRenderer;
     private scene = new THREE.Scene();
-    private camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 180);
-    private currentScene: WorldScene;
-    private inputSystem = InputSystem.getInstance();
+    private camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 900);
+    private world: WorldScene;
+    private input = InputSystem.getInstance();
     private clock = new THREE.Clock();
-    private menu = document.createElement('section');
-    private started = false;
     private composer!: EffectComposer;
-    private mangaGradePass!: ShaderPass;
-    private flashIntensity = 0;
+    private grade!: ShaderPass;
+    private flash = 0;
+    private title: TitleScreen;
+    private pause: PauseScreen;
+    private death: DeathScreen;
+    private character: CharacterScreen;
+    private settingsScreen: SettingsScreen;
+    private portrait: CharacterPortrait | null = null;
+    /** Which screen to go back to when a sub-screen (character, settings) closes. */
+    private returnTo: 'title' | 'pause' = 'title';
+    private playing = false;
 
     constructor() {
         this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.1;
+        this.renderer.toneMappingExposure = 0.7;
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFShadowMap;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         this.renderer.domElement.id = 'game-canvas';
         document.body.appendChild(this.renderer.domElement);
         this.scene.background = new THREE.Color(0x0b1017);
-        this.inputSystem.init(this.renderer.domElement, this.camera, this.scene);
-        this.currentScene = new WorldScene(this.scene, this.camera, this.renderer);
+        this.input.init(this.renderer.domElement, this.camera, this.scene);
+        this.world = new WorldScene(this.scene, this.camera, this.renderer);
 
-        // GLM-style Vagabond Manga Inky Post-Processing Pipeline (optimized half-res bloom)
         this.composer = new EffectComposer(this.renderer);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
-        const bloom = new UnrealBloomPass(
-            new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)),
-            0.35, // subtle moon and ember glow
-            0.5,
-            0.82
-        );
-        this.composer.addPass(bloom);
-        this.mangaGradePass = new ShaderPass(MangaGradeShader);
-        this.composer.addPass(this.mangaGradePass);
+        // The sky's sun disc and specular glints exceed half-float range; bloom would smear
+        // those infinities into NaN across the frame. Clamp HDR to a generous, finite ceiling.
+        this.composer.addPass(new ShaderPass({
+            uniforms: { tDiffuse: { value: null } },
+            vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+            fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec3 c = texture2D(tDiffuse, vUv).rgb; c = clamp(c, 0.0, 24.0); if (c != c) c = vec3(0.0); gl_FragColor = vec4(c, 1.0); }',
+        }));
+        this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.28, 0.5, 0.85));
+        this.grade = new ShaderPass(MangaGradeShader);
+        this.composer.addPass(this.grade);
+        this.composer.addPass(new OutputPass());
+
+        // Graphics settings act on the renderer directly.
+        settings.watch('renderScale', v => {
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * v);
+            this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * v);
+        });
+        settings.watch('shadows', v => {
+            this.renderer.shadowMap.enabled = v;
+            this.scene.traverse(o => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
+        });
 
         window.addEventListener('combat-feedback', (e: Event) => {
             const kind = (e as CustomEvent).detail?.kind;
-            if (kind === 'parry' || kind === 'clash') {
-                this.flashIntensity = 0.85;
-            } else if (kind === 'damage' || kind === 'hit') {
-                this.flashIntensity = 0.35;
-            }
+            if (kind === 'parry' || kind === 'clash') this.flash = 0.55;
+            else if (kind === 'damage') this.flash = 0.3;
         });
 
-        this.menu.id = 'journey-menu';
-        this.menu.innerHTML = `<div class="journey-copy"><p class="eyebrow">A GROUNDED SWORDSMAN’S JOURNEY</p><h1>RŌNIN<span>浪人</span></h1><p class="journey-subtitle">The mountain does not ask to be conquered.</p><p class="journey-description">A wandering swordsman. A quiet forge. Five swordsmen on the mountain roads, each remembering you.<br>Read the blade, keep your distance, and learn when not to strike.</p><button id="begin-journey" disabled>Preparing the road…</button><p id="journey-error" role="status"></p><div class="journey-controls"><span><b>W A S D</b> Walk · <b>SHIFT</b> Run · <b>X</b> Draw / sheathe</span><span>Move the mouse, then <b>CLICK</b>: the cut follows your hand · <b>R</b> Committed cut · <b>RIGHT CLICK</b> Feint</span><span>Hold <b>F</b> Guard (flick to shift it) · <b>T</b> Parry · <b>Q / SPACE</b> Step</span><span><b>V</b> Stance · <b>C</b> Wind Step · <b>E</b> Forge · <b>ESC</b> Pause</span></div><p class="journey-note">First-person samurai simulation · Option/Alt toggles mouse lock · ESC pauses</p></div>`;
-        document.body.appendChild(this.menu);
-        const begin = this.menu.querySelector<HTMLButtonElement>('#begin-journey')!;
-        begin.addEventListener('click', () => {
-            this.started = true;
-            this.menu.hidden = true;
-            begin.textContent = 'Resume the journey';
-            this.currentScene.startAudio();
-            this.inputSystem.requestPointerLock();
+        this.title = new TitleScreen([
+            { label: 'Continue', action: () => this.begin(), hidden: () => !this.world.hasSavedJourney },
+            { label: 'Begin the road', action: () => this.begin(), hidden: () => this.world.hasSavedJourney },
+            { label: 'New journey', action: () => { this.world.newJourney(); this.begin(); }, hidden: () => !this.world.hasSavedJourney },
+            { label: 'Character', action: () => this.openSub('character', 'title') },
+            { label: 'Settings', action: () => this.openSub('settings', 'title') },
+        ]);
+        this.pause = new PauseScreen([
+            { label: 'Resume', action: () => this.resume() },
+            { label: 'Character', action: () => this.openSub('character', 'pause') },
+            { label: 'Settings', action: () => this.openSub('settings', 'pause') },
+            { label: 'Return to title', action: () => this.toTitle() },
+        ]);
+        this.death = new DeathScreen([
+            { label: 'Rise again', action: () => { this.death.close(); this.world.respawn(); this.resume(); } },
+            { label: 'Return to title', action: () => { this.death.close(); this.world.respawn(); this.toTitle(); } },
+        ]);
+        this.world.onDeath = rival => { this.playing = false; this.death.show(rival); };
+
+        const director = () => this.world.getDirector();
+        this.character = new CharacterScreen({
+            player: () => director().player,
+            weapons: () => this.world.getInventory().getWeapons(),
+            activeWeapon: () => this.world.getInventory().getActiveIndex(),
+            equip: i => this.world.getInventory().equipWeapon(i),
+            rivals: () => director().rivalRecords(),
         });
-        window.addEventListener('keydown', (e) => {
-            if (e.code === 'Escape' && this.started) {
-                this.menu.hidden = !this.menu.hidden;
-                if (!this.menu.hidden) {
-                    begin.textContent = 'Resume the journey';
-                    this.inputSystem.exitPointerLock();
-                } else {
-                    this.inputSystem.requestPointerLock();
-                }
-            }
-        });
-        this.inputSystem.on('pointerlockerror', () => {
-            console.warn('Pointer lock request denied or not active.');
+        this.character.onClose = () => this.closeSub();
+        this.settingsScreen = new SettingsScreen();
+        this.settingsScreen.onClose = () => this.closeSub();
+        this.title.open();
+
+        window.addEventListener('keydown', e => this.onKey(e));
+        this.input.on('pointerlockchange', (locked: boolean) => {
+            // Losing the pointer mid-play (Esc, alt-tab) is a pause.
+            if (!locked && this.playing && !uiState.blocking) this.openPause();
         });
         window.addEventListener('resize', () => {
             this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -88,42 +122,94 @@ class Game {
             this.renderer.setSize(window.innerWidth, window.innerHeight);
             this.composer.setSize(window.innerWidth, window.innerHeight);
         });
-        void this.initGame();
-        (window as any).__RONIN_DEBUG__ = { scene: this.currentScene };
+        void this.load();
+        (window as any).__RONIN_DEBUG__ = { scene: this.world, game: this };
     }
 
-    private async initGame(): Promise<void> {
+    private onKey(e: KeyboardEvent): void {
+        if (e.code === 'Escape') {
+            if (this.character.isOpen || this.settingsScreen.isOpen) { this.closeSub(); return; }
+            if (this.pause.isOpen) { this.resume(); return; }
+            if (this.playing) this.openPause();
+            return;
+        }
+        if (this.playing && !uiState.blocking && (e.code === 'Tab' || e.code === 'KeyI')) {
+            e.preventDefault();
+            this.input.exitPointerLock();
+            this.playing = false;
+            this.openSub('character', 'pause', false);
+        }
+    }
+
+    private begin(): void {
+        this.title.close();
+        this.world.beginPlay();
+        this.world.startAudio();
+        this.resume();
+    }
+
+    private resume(): void {
+        this.pause.close();
+        this.playing = true;
+        this.input.requestPointerLock();
+    }
+
+    private openPause(): void {
+        this.playing = false;
+        this.input.exitPointerLock();
+        this.pause.open();
+    }
+
+    private toTitle(): void {
+        this.pause.close();
+        this.playing = false;
+        this.input.exitPointerLock();
+        this.world.enterTitle();
+        this.title.open();
+        this.title.ready();
+    }
+
+    private openSub(which: 'character' | 'settings', from: 'title' | 'pause', closeFrom = true): void {
+        this.returnTo = from;
+        if (closeFrom) (from === 'title' ? this.title : this.pause).close();
+        (which === 'character' ? this.character : this.settingsScreen).open();
+    }
+
+    private closeSub(): void {
+        if (this.character.isOpen) this.character.close();
+        if (this.settingsScreen.isOpen) this.settingsScreen.close();
+        if (this.returnTo === 'title') { this.title.open(); this.title.ready(); } else this.pause.open();
+    }
+
+    private async load(): Promise<void> {
         try {
-            await this.currentScene.init();
-            const begin = this.menu.querySelector<HTMLButtonElement>('#begin-journey')!;
-            begin.disabled = false;
-            begin.textContent = 'Begin the journey';
-            this.renderer.setAnimationLoop(() => {
-                const dt = Math.min(this.clock.getDelta(), 0.05);
-                this.inputSystem.update(dt);
-                this.currentScene.handleInput(this.inputSystem);
-                this.currentScene.update(dt);
-                this.inputSystem.postUpdate();
-
-                // Dynamic Manga Post-Processing Update
-                this.flashIntensity = Math.max(0, this.flashIntensity - dt * 2.8);
-                const u = this.mangaGradePass.uniforms;
-                u.uTime.value = this.clock.getElapsedTime();
-                u.uFlash.value = this.flashIntensity;
-                const hpRatio = this.currentScene.getPlayerHpRatio();
-                u.uDamage.value = Math.max(0, (1 - hpRatio) * 0.45);
-                u.uSat.value = 0.82 - (1 - hpRatio) * 0.22;
-
-                try {
-                    this.composer.render();
-                } catch {
-                    this.renderer.render(this.scene, this.camera);
-                }
-            });
+            await this.world.init();
+            this.portrait = new CharacterPortrait(document.getElementById('hud-portrait')!, { fps: 24 });
+            this.title.ready();
+            this.renderer.setAnimationLoop(() => this.frame());
         } catch (error) {
             console.error(error);
-            this.menu.querySelector('#journey-error')!.textContent = 'The world could not load. Reload the page and check that WebGL is enabled.';
+            this.title.failed('The world could not load. Reload the page and check that WebGL is enabled.');
         }
+    }
+
+    private frame(): void {
+        const dt = Math.min(this.clock.getDelta(), 0.05);
+        this.input.update(dt);
+        this.world.handleInput(this.input);
+        this.world.update(uiState.blocking && !uiState.has('title') ? 0 : dt);
+        this.character.update(dt);
+        if (this.portrait && this.playing) this.portrait.update(this.world.getDirector().player, dt);
+        this.input.postUpdate();
+
+        this.flash = Math.max(0, this.flash - dt * 2.8);
+        const u = this.grade.uniforms;
+        u.uTime.value = this.clock.getElapsedTime();
+        u.uFlash.value = this.flash;
+        const hp = this.world.getPlayerHpRatio();
+        u.uDamage.value = Math.max(0, (1 - hp) * 0.4);
+        u.uSat.value = 0.86 - (1 - hp) * 0.2;
+        try { this.composer.render(); } catch { this.renderer.render(this.scene, this.camera); }
     }
 }
 

@@ -270,12 +270,15 @@ export class FirstPersonController {
         this.dead = v;
     }
 
+    /** Player setting: 0 removes camera shake and kicks entirely. */
+    public shakeScale = 1;
+
     public addCamShake(x: number, y: number, z: number): void {
-        this.camShake.add(new THREE.Vector3(x, y, z));
+        this.camShake.add(new THREE.Vector3(x, y, z).multiplyScalar(this.shakeScale));
     }
 
     public addCamKick(x: number, y: number, z: number): void {
-        this.camKick.add(new THREE.Vector3(x, y, z).multiplyScalar(22));
+        this.camKick.add(new THREE.Vector3(x, y, z).multiplyScalar(22 * this.shakeScale));
     }
 
     public addFovPunch(amount: number): void {

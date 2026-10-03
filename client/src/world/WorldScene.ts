@@ -4,7 +4,9 @@ import { InputSystem } from '../core/InputSystem';
 import { EnvironmentManager } from './EnvironmentManager';
 import { InteractableForge } from './InteractableForge';
 import { PlayerStats } from '../player/PlayerStats';
-import { PlayerHUD } from '../player/PlayerHUD';
+import { Hud, type Objective, type Prompt } from '../ui/Hud';
+import { Swordsman } from '../characters/Swordsman';
+import { PLAYER_LOOK } from '../ui/CharacterPortrait';
 import { DuelDirector } from '../duel/DuelDirector';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
@@ -12,16 +14,18 @@ import { Terrain } from './Terrain';
 import { Structures } from './Structures';
 import { Atmosphere } from './Atmosphere';
 import { InventorySystem } from '../inventory/InventorySystem';
-import { InventoryUI } from '../inventory/InventoryUI';
 import { SkillTreeSystem } from '../player/SkillTreeSystem';
-import { SkillTreeUI } from '../player/SkillTreeUI';
 import { SwordSchoolSystem, SwordSchool } from '../progression/SwordSchools';
 import { mountForge } from '../forge/ReactForgeApp';
+import { uiState } from '../ui/UIState';
+import { settings } from '../ui/Settings';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 
 import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
 import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
+import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
 import { makeGroundMaps, makeBambooTexture, makeSkyTexture, mulberry } from './textures';
 
 const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; x: number; z: number; personality: PersonalityName; robe: number; hakama: number }[] = [
@@ -33,6 +37,10 @@ const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; 
 ];
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
 type Outcome = 'death';
+/** Late afternoon: long warm light for the title screen. */
+const TITLE_HOUR = 0.64;
+/** Exposure for the tone-mapped pipeline (OutputPass applies ACES). */
+const EXPOSURE = 0.7;
 
 export class WorldScene {
     private firstPersonController: FirstPersonController;
@@ -40,11 +48,18 @@ export class WorldScene {
     private interactableForge: InteractableForge;
     private director: DuelDirector;
     private playerStats: PlayerStats;
-    private playerHUD: PlayerHUD;
+    private hud!: Hud;
+    /** Set by the UI layer: the player fell (name of the rival who stood, if any). */
+    public onDeath?: (rival: string | null) => void;
+    /** While on the title screen the world runs but nobody plays it. */
+    public titleMode = true;
+    private titleFigure?: Swordsman;
+    private titleTime = 0;
+    private heldTime: number | null = null;
+    private titleAssets?: Awaited<ReturnType<typeof loadSwordsmanAssets>>;
+    private lastPlace = '';
     private inventorySystem: InventorySystem;
-    private inventoryUI: InventoryUI;
     private skillTreeSystem: SkillTreeSystem;
-    private skillTreeUI: SkillTreeUI;
     private journey = loadJourney() ?? freshJourney();
     private savedJourney = loadJourney() !== null;
     private totalWorldTime = 0;
@@ -61,12 +76,14 @@ export class WorldScene {
     }
     private forgeOpen = false;
     private outcome: Outcome | null = null;
-    private outcomeDialog?: HTMLDialogElement;
     private pointerTarget: HTMLElement | null = null;
     private isInitialized = false;
     private lastStatus = '';
-    private grassMesh?: THREE.InstancedMesh;
-    private grassUniforms = { uTime: { value: 0 }, uWind: { value: 0.85 } };
+    private grass?: GrassField;
+    private mountains?: MountainRange;
+    private ground?: THREE.MeshStandardMaterial;
+    private sky?: Sky;
+    private rocks?: THREE.Object3D[];
     private terrain = new Terrain(20260917);
     private terrainChunks = new Map<string, Chunk>();
     private chunkTimer = 0;
@@ -77,12 +94,26 @@ export class WorldScene {
     constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private renderer?: THREE.WebGLRenderer) {
         this.environmentManager = new EnvironmentManager(scene);
         this.playerStats = new PlayerStats();
-        this.playerHUD = new PlayerHUD(this.playerStats);
         this.firstPersonController = this.createPlayerController();
         window.addEventListener('keydown', this.onWorldKeyDown, true);
 
         const input = InputSystem.getInstance();
         this.director = new DuelDirector(scene, camera, () => this.firstPersonController, this.playerStats, (x, z) => this.terrain.sampleHeight(x, z), input);
+        this.hud = new Hud({
+            player: () => this.director.player,
+            rival: () => this.director.nearestRival(),
+            objective: () => this.objective(),
+            prompts: () => this.prompts(),
+        });
+        settings.watch('mouseSensitivity', v => { this.firstPersonController.mouseSensitivity = 0.002 * v; });
+        const shake = () => { this.firstPersonController.shakeScale = settings.get('reducedMotion') ? 0 : settings.get('screenShake'); };
+        settings.watch('screenShake', shake);
+        settings.watch('reducedMotion', shake);
+        settings.watch('masterVolume', v => this.setAudioVolume(v));
+        this.director.onEngage = (name, title) => {
+            uiState.cinematic(3.2);
+            this.hud.showReveal(name, title, 'A swordsman waits', 3);
+        };
         input.on('pointerlockchange', locked => {
             if (locked && (this.forgeOpen || this.outcome)) {
                 input.exitPointerLock();
@@ -91,22 +122,16 @@ export class WorldScene {
             if (locked) {
                 this.pointerTarget = document.pointerLockElement as HTMLElement;
                 this.lastStatus = '';
-                this.updateObjective();
-            }
+                    }
         });
 
         this.inventorySystem = new InventorySystem();
-        this.inventoryUI = new InventoryUI(this.inventorySystem, weapon => {
-            this.director.equipWeapon(weapon);
-        });
-        this.inventoryUI.init();
+        this.inventorySystem.setCallbacks(() => {}, weapon => { if (weapon) this.director.equipWeapon(weapon); });
         for (const weapon of this.journey.weapons) this.inventorySystem.addWeapon(weapon);
         this.inventorySystem.equipWeapon(this.journey.activeIndex);
 
         this.skillTreeSystem = restoreSkills(this.playerStats, this.journey, null);
         this.swordSchoolSystem = new SwordSchoolSystem(this.playerStats, this.skillTreeSystem);
-        this.skillTreeUI = new SkillTreeUI(this.skillTreeSystem, this.playerStats);
-        this.skillTreeUI.init();
         this.interactableForge = new InteractableForge(() => this.openForge());
         this.interactableForge.getMesh().position.set(0, 0, 0);
         this.skillTreeSystem.onChange(() => this.saveJourney());
@@ -156,63 +181,47 @@ export class WorldScene {
         controller.bobAmount = 0.035;
         controller.groundSample = (x, z) => this.terrain.sampleHeight(x, z);
         controller.object.position.set(0, controller.playerHeight, 8);
+        controller.mouseSensitivity = 0.002 * settings.get('mouseSensitivity');
+        controller.shakeScale = settings.get('reducedMotion') ? 0 : settings.get('screenShake');
         this.camera.rotation.set(0, 0, 0, 'YXZ');
         return controller;
     }
 
     private buildChunk(cx: number, cz: number): Chunk {
         const root = new THREE.Group();
-        const mesh = new THREE.Mesh(this.terrain.buildGeometry(cx, cz), new THREE.MeshStandardMaterial({ color: 0x6d7a4f, roughness: 1 }));
+        this.ground ??= groundMaterial();
+        const mesh = new THREE.Mesh(this.terrain.buildGeometry(cx, cz), this.ground);
         mesh.position.set(cx * this.terrain.chunkSize, 0, cz * this.terrain.chunkSize);
         mesh.receiveShadow = true;
+        mesh.userData.sharedMaterial = true;
         root.add(mesh);
-        const props = this.terrain.vegetation(cx, cz);
+        // Cedars are far larger than the old cones; every other site keeps the forest open.
+        const props = this.terrain.vegetation(cx, cz).filter((p, i) => i % 2 === 0 && !isMeadow(p.x, p.z));
         if (props.length) {
-            const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.55, 1, 6), new THREE.MeshStandardMaterial({ color: 0x2c2721, roughness: 0.95 }), props.length);
-            const lowerCanopy = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 7), new THREE.MeshStandardMaterial({ color: 0x232e22, roughness: 0.9, flatShading: true }), props.length);
-            const upperCanopy = new THREE.InstancedMesh(new THREE.ConeGeometry(0.8, 1, 7), new THREE.MeshStandardMaterial({ color: 0x2d3b2b, roughness: 0.9, flatShading: true }), props.length);
-            const transform = new THREE.Object3D();
-            props.forEach((prop, index) => {
-                const ground = this.terrain.sampleHeight(prop.x, prop.z);
-                transform.position.set(prop.x, ground + prop.height * 0.4, prop.z);
-                transform.scale.set(prop.radius * 0.8, prop.height * 0.8, prop.radius * 0.8);
-                transform.rotation.set(0, (prop.x * 13) % (Math.PI * 2), 0);
-                transform.updateMatrix();
-                trunks.setMatrixAt(index, transform.matrix);
-                transform.position.y = ground + prop.height * 0.65;
-                transform.scale.set(prop.radius * 3.6, prop.height * 0.45, prop.radius * 3.6);
-                transform.updateMatrix();
-                lowerCanopy.setMatrixAt(index, transform.matrix);
-                transform.position.y = ground + prop.height * 0.95;
-                transform.scale.set(prop.radius * 2.6, prop.height * 0.4, prop.radius * 2.6);
-                transform.updateMatrix();
-                upperCanopy.setMatrixAt(index, transform.matrix);
-            });
-            trunks.castShadow = true;
-            trunks.receiveShadow = true;
-            trunks.computeBoundingSphere();
-            root.add(trunks);
-
-            lowerCanopy.castShadow = false;
-            lowerCanopy.receiveShadow = true;
-            lowerCanopy.computeBoundingSphere();
-            root.add(lowerCanopy);
-
-            upperCanopy.castShadow = false;
-            upperCanopy.receiveShadow = true;
-            upperCanopy.computeBoundingSphere();
-            root.add(upperCanopy);
+            const cedars = plantCedars(props.map(p => ({ x: p.x, z: p.z, y: this.terrain.sampleHeight(p.x, p.z), height: p.height })));
+            cedars.traverse(o => { o.userData.shared = true; });
+            root.add(cedars);
         }
+        if (this.rocks) root.add(placeRocks(this.rocks, cx, cz, this.terrain.chunkSize, (x, z) => this.terrain.sampleHeight(x, z), (x, z) => this.openGround(x, z)).translateY(0));
+        root.traverse(o => { if (o !== mesh && !(o as THREE.InstancedMesh).isInstancedMesh) o.userData.shared = true; });
         return { root, colliders: props };
+    }
+
+    /** Ground free for rocks and grass: not the courtyard, not a landmark's footprint. */
+    private openGround(x: number, z: number): boolean {
+        if (Math.hypot(x, z) < 15) return false;
+        return !LANDMARKS.some(l => Math.hypot(x - l.x, z - l.z) < 12);
     }
 
     private unloadChunk(chunk: Chunk): void {
         this.scene.remove(chunk.root);
         chunk.root.traverse(object => {
             if (!(object instanceof THREE.Mesh)) return;
-            if (object instanceof THREE.InstancedMesh) object.dispose();
+            // Cedar templates, rock models and the ground material are shared between chunks.
+            if (object instanceof THREE.InstancedMesh) { object.dispose(); return; }
+            if (object.userData.shared) return;
             object.geometry.dispose();
-            for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
+            if (!object.userData.sharedMaterial) for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
         });
         chunk.colliders.length = 0;
         chunk.root.clear();
@@ -263,14 +272,7 @@ export class WorldScene {
     }
 
     private onWorldKeyDown = (event: KeyboardEvent): void => {
-        if (this.outcome) {
-            event.stopImmediatePropagation();
-            if (event.code === 'Escape' || event.code === 'Tab') {
-                event.preventDefault();
-                this.outcomeDialog?.querySelector('button')?.focus();
-            }
-            return;
-        }
+        if (this.outcome) return;
         if (!this.isInitialized || this.forgeOpen) return;
         const input = InputSystem.getInstance();
         if (event.code === 'KeyE' && this.isNearForge()) {
@@ -322,7 +324,6 @@ export class WorldScene {
         this.forgeOpen = false;
         this.director.setIntentEnabled(true);
         this.director.sword.weapon.mesh.visible = true;
-        this.updateObjective();
         this.resumePointerLock();
     }
 
@@ -345,7 +346,6 @@ export class WorldScene {
     public async init(): Promise<void> {
         if (this.isInitialized) return;
         await this.environmentManager.init();
-        this.playerHUD.init();
         this.buildVagabondAtmosphere();
         this.buildCourtyard();
         this.buildGrove();
@@ -364,19 +364,19 @@ export class WorldScene {
             this.renderer.shadowMap.enabled = true;
             this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            this.renderer.toneMappingExposure = 1.05;
+            this.renderer.toneMappingExposure = EXPOSURE;
             this.renderer.setSize(window.innerWidth, window.innerHeight);
         }
         for (const x of [-5, 5]) this.director.addDummy(x, -5);
+        try { this.rocks = await loadRocks(); } catch (e) { console.warn('rocks unavailable', e); }
         this.updateTerrain(true);
         this.director.setWorldTime(this.totalWorldTime);
         const swordsmen = await loadSwordsmanAssets();
+        this.titleAssets = swordsmen;
         for (const landmark of LANDMARKS) this.director.addRival(landmark, this.journey.rivals[landmark.id], swordsmen);
         this.scene.add(this.interactableForge.getMesh(), this.camera);
-        this.buildOutcomeDialog();
         this.applySavedLighting();
         this.isInitialized = true;
-        this.updateObjective();
     }
 
     private applySavedLighting(): void {
@@ -394,66 +394,17 @@ export class WorldScene {
         return Math.max(0, Math.min(1, this.playerStats.currentHp / this.playerStats.maxHp));
     }
 
+    /** Physically based sky (Preetham) lit by the atmosphere's sun; scaled inside the far plane. */
     private buildVagabondAtmosphere(): void {
-        // Inky procedural night sky dome
-        const skyMat = new THREE.MeshBasicMaterial({
-            map: makeSkyTexture(),
-            side: THREE.BackSide,
-            fog: false,
-            depthWrite: false,
-        });
-        const skyDome = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), skyMat);
-        skyDome.renderOrder = -30;
-        this.scene.add(skyDome);
-
-        // Glowing Moon
-        const moon = new THREE.Mesh(
-            new THREE.CircleGeometry(14, 48),
-            new THREE.MeshBasicMaterial({ color: 0xdfe9f5, fog: false, transparent: true, opacity: 0.95, depthWrite: false })
-        );
-        moon.position.set(-85, 80, -320);
-        moon.lookAt(0, 4, 0);
-        moon.renderOrder = -25;
-        this.scene.add(moon);
-
-        // Additive Moon Halo
-        const halo = new THREE.Mesh(
-            new THREE.CircleGeometry(48, 48),
-            new THREE.MeshBasicMaterial({
-                color: 0x7d93b0,
-                fog: false,
-                transparent: true,
-                opacity: 0.18,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-            })
-        );
-        halo.position.copy(moon.position).multiplyScalar(0.995);
-        halo.lookAt(0, 4, 0);
-        halo.renderOrder = -24;
-        this.scene.add(halo);
-
-        // Far Sumi-e Mountain Ridge Silhouettes (Directly from GLM Realism Sample)
-        for (let i = 0; i < 3; i++) {
-            const pts: THREE.Vector2[] = [];
-            const r = mulberry(400 + i);
-            for (let x = -400; x <= 400; x += 20) {
-                pts.push(new THREE.Vector2(x, 26 + i * 15 + Math.sin(x * 0.007 + i) * 16 + r() * 10));
-            }
-            const shape = new THREE.Shape();
-            shape.moveTo(-400, -60);
-            pts.forEach(p => shape.lineTo(p.x, p.y));
-            shape.lineTo(400, -60);
-            const ridgeMat = new THREE.MeshBasicMaterial({
-                color: new THREE.Color().setHSL(0.58, 0.16, 0.04 + i * 0.02),
-                fog: false,
-                depthWrite: false,
-            });
-            const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), ridgeMat);
-            m.position.set(0, 0, -250 + i * 42);
-            m.renderOrder = -20 + i;
-            this.scene.add(m);
-        }
+        this.sky = new Sky();
+        this.sky.scale.setScalar(800);
+        const u = this.sky.material.uniforms;
+        u.turbidity.value = 9;
+        u.rayleigh.value = 2.4;
+        u.mieCoefficient.value = 0.005;
+        u.mieDirectionalG.value = 0.86;
+        this.sky.renderOrder = -40;
+        this.scene.add(this.sky);
     }
 
     private buildCourtyard(): void {
@@ -554,65 +505,19 @@ export class WorldScene {
         stones.receiveShadow = true;
         this.scene.add(stones);
 
-        // Courtyard Japanese Black Pines framing the sanctuary (Sumi-e ink style)
-        const pineWood = new THREE.MeshStandardMaterial({ color: 0x1f1914, roughness: 0.95 });
-        const pineNeedles1 = new THREE.MeshStandardMaterial({ color: 0x18241b, roughness: 0.88, flatShading: true });
-        const pineNeedles2 = new THREE.MeshStandardMaterial({ color: 0x141f17, roughness: 0.90, flatShading: true });
-        
-        for (const [sx, sz, scale] of [[-8.5, 4.5, 1.1], [8.2, -5.2, 0.95], [-7.8, -8.0, 1.05]]) {
-            const treeGroup = new THREE.Group();
-            treeGroup.position.set(sx, 0, sz);
-            
-            // Trunk
-            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * scale, 0.52 * scale, 4.5 * scale, 7), pineWood);
-            trunk.position.y = 2.2 * scale;
-            trunk.rotation.z = (sx > 0 ? -0.08 : 0.08);
-            trunk.castShadow = true;
-            trunk.receiveShadow = true;
-            treeGroup.add(trunk);
-            
-            // Tiered pine foliage pads
-            for (let b = 0; b < 5; b++) {
-                const angle = b * (Math.PI * 2 / 5);
-                const foliage = new THREE.Mesh(
-                    new THREE.DodecahedronGeometry(1.6 * scale, 1),
-                    b % 2 === 0 ? pineNeedles1 : pineNeedles2
-                );
-                foliage.position.set(Math.cos(angle) * 1.4 * scale, (3.8 + (b % 3) * 0.5) * scale, Math.sin(angle) * 1.4 * scale);
-                foliage.castShadow = true;
-                treeGroup.add(foliage);
-            }
-            const topFoliage = new THREE.Mesh(new THREE.DodecahedronGeometry(1.8 * scale, 1), pineNeedles1);
-            topFoliage.position.y = 5.2 * scale;
-            topFoliage.castShadow = true;
-            treeGroup.add(topFoliage);
-            
-            this.scene.add(treeGroup);
-        }
+        // Three old cedars frame the sanctuary.
+        this.scene.add(plantCedars([[-8.5, 4.5, 3.4], [8.2, -5.2, 3.0], [-7.8, -8.0, 3.2]].map(([x, z, height]) => ({ x, z, y: this.terrain.sampleHeight(x, z), height }))));
 
-        const mountains = new THREE.InstancedMesh(
-            new THREE.ConeGeometry(1, 1, 5),
-            new THREE.MeshStandardMaterial({ color: 0x615d50, roughness: 1, flatShading: true }),
-            14
-        );
-        for (let i = 0; i < mountains.count; i++) {
-            const angle = i * Math.PI * 2 / mountains.count;
-            const height = 30 + (i % 4) * 12;
-            transform.position.set(Math.cos(angle) * 135, height / 2 - 3, Math.sin(angle) * 135);
-            transform.rotation.set(0, i * 0.8, 0);
-            transform.scale.set(30 + (i % 3) * 9, height, 28 + (i % 4) * 6);
-            transform.updateMatrix();
-            mountains.setMatrixAt(i, transform.matrix);
-        }
-        this.scene.add(mountains);
         this.scene.traverse(object => {
             if (object instanceof THREE.DirectionalLight) {
                 object.color.setHex(0xffdfb3);
-                object.shadow.mapSize.set(1024, 1024);
-                object.shadow.camera.left = -35;
-                object.shadow.camera.right = 35;
-                object.shadow.camera.top = 35;
-                object.shadow.camera.bottom = -35;
+                object.shadow.mapSize.set(2048, 2048);
+                object.shadow.bias = -0.0006;
+                object.shadow.normalBias = 0.06;
+                object.shadow.camera.left = -60;
+                object.shadow.camera.right = 60;
+                object.shadow.camera.top = 60;
+                object.shadow.camera.bottom = -60;
                 object.shadow.camera.updateProjectionMatrix();
             }
         });
@@ -633,21 +538,6 @@ export class WorldScene {
             bambooMat,
             240
         );
-        const trunks = new THREE.InstancedMesh(
-            new THREE.CylinderGeometry(0.35, 0.55, 1, 6),
-            new THREE.MeshStandardMaterial({ color: 0x2c2721, roughness: 0.95 }),
-            40
-        );
-        const lowerCrowns = new THREE.InstancedMesh(
-            new THREE.ConeGeometry(1, 1, 7),
-            new THREE.MeshStandardMaterial({ color: 0x223322, roughness: 0.9, flatShading: true }),
-            trunks.count
-        );
-        const upperCrowns = new THREE.InstancedMesh(
-            new THREE.ConeGeometry(0.8, 1, 7),
-            new THREE.MeshStandardMaterial({ color: 0x2d3e2b, roughness: 0.9, flatShading: true }),
-            trunks.count
-        );
         const transform = new THREE.Object3D();
         for (let i = 0; i < bamboo.count; i++) {
             const angle = i * 2.399963;
@@ -655,128 +545,44 @@ export class WorldScene {
             const height = 9 + (i % 7);
             transform.position.set(Math.cos(angle) * radius, height / 2, Math.sin(angle) * radius);
             transform.rotation.set(0, angle, (i % 3 - 1) * 0.035);
-            transform.scale.set(1, height, 1);
+            // No bamboo in the meadows: hide those stems.
+            transform.scale.set(1, isMeadow(transform.position.x, transform.position.z) ? 0 : height, 1);
             transform.updateMatrix();
             bamboo.setMatrixAt(i, transform.matrix);
         }
-        for (let i = 0; i < trunks.count; i++) {
+        const grove: { x: number; y: number; z: number; height: number }[] = [];
+        for (let i = 0; i < 40; i++) {
             const angle = i * 2.399963;
             const radius = 35 + (i * 13 % 55);
-            const height = 7 + (i % 5);
-            transform.position.set(Math.cos(angle) * radius, height * 0.4, Math.sin(angle) * radius);
-            transform.rotation.set(0, angle, 0);
-            transform.scale.set(1, height * 0.8, 1);
-            transform.updateMatrix();
-            trunks.setMatrixAt(i, transform.matrix);
-            transform.position.y = height * 0.65;
-            transform.scale.set(3.8, height * 0.45, 3.8);
-            transform.updateMatrix();
-            lowerCrowns.setMatrixAt(i, transform.matrix);
-            transform.position.y = height * 0.95;
-            transform.scale.set(2.8, height * 0.4, 2.8);
-            transform.updateMatrix();
-            upperCrowns.setMatrixAt(i, transform.matrix);
+            const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
+            if (!isMeadow(x, z)) grove.push({ x, z, y: this.terrain.sampleHeight(x, z), height: 7 + (i % 5) });
         }
+        this.scene.add(plantCedars(grove));
         bamboo.castShadow = true;
         bamboo.receiveShadow = true;
         this.scene.add(bamboo);
 
-        trunks.castShadow = true;
-        trunks.receiveShadow = true;
-        this.scene.add(trunks);
-
-        lowerCrowns.castShadow = false;
-        lowerCrowns.receiveShadow = true;
-        this.scene.add(lowerCrowns);
-
-        upperCrowns.castShadow = false;
-        upperCrowns.receiveShadow = true;
-        this.scene.add(upperCrowns);
     }
 
     private buildGrass(): void {
-        const count = 2400;
-        const grassGeo = new THREE.PlaneGeometry(0.08, 0.45, 1, 3);
-        const grassMat = new THREE.MeshStandardMaterial({
-            color: 0x505738,
-            roughness: 1,
-            side: THREE.DoubleSide,
-        });
-        grassMat.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = this.grassUniforms.uTime;
-            shader.uniforms.uWind = this.grassUniforms.uWind;
-            shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWind;`)
-                .replace('#include <begin_vertex>', `#include <begin_vertex>\nfloat sway = sin(uTime * 1.6 + instanceMatrix[3][0] * 0.7 + instanceMatrix[3][2] * 0.5);\ntransformed.x += sway * uWind * 0.35 * max(position.y + 0.2, 0.0);`);
-        };
-        const mesh = new THREE.InstancedMesh(grassGeo, grassMat, count);
-        const transform = new THREE.Object3D();
-        for (let i = 0; i < count; i++) {
-            const angle = (i * 2.399963) % (Math.PI * 2);
-            const radius = 6.5 + ((i * 19) % 35);
-            const x = Math.cos(angle) * radius;
-            const z = Math.sin(angle) * radius;
-            const y = this.terrain.sampleHeight(x, z);
-            transform.position.set(x, y + 0.2, z);
-            transform.rotation.set(0, angle + (i % 5) * 0.4, (i % 3 - 1) * 0.1);
-            transform.scale.set(0.9 + (i % 4) * 0.15, 0.8 + (i % 3) * 0.25, 1);
-            transform.updateMatrix();
-            mesh.setMatrixAt(i, transform.matrix);
-        }
-        mesh.receiveShadow = true;
-        mesh.computeBoundingSphere();
-        this.grassMesh = mesh;
-        this.scene.add(mesh);
-    }
-
-    private buildOutcomeDialog(): void {
-        const dialog = document.createElement('dialog');
-        dialog.id = 'world-outcome';
-        dialog.setAttribute('aria-labelledby', 'world-outcome-title');
-        dialog.setAttribute('aria-describedby', 'world-outcome-description');
-        dialog.setAttribute('aria-modal', 'true');
-        dialog.style.cssText = 'padding:0;border:1px solid #ad9270;background:#28221c;color:#f4e5ca;width:min(480px,90vw);max-height:90vh;overflow:auto;font:18px Georgia,serif;';
-        const style = document.createElement('style');
-        style.textContent = '#world-outcome::backdrop{background:rgba(17,15,12,.82)}#world-outcome button{padding:14px 22px;min-height:48px;border:1px solid #c8ac82;background:#b79160;color:#211b15;font:600 16px Georgia,serif;cursor:pointer}#world-outcome button:focus-visible{outline:3px solid #fff2d4;outline-offset:4px}';
-        document.head.appendChild(style);
-        dialog.addEventListener('cancel', event => event.preventDefault());
-        for (const type of ['mousedown', 'mouseup', 'click', 'touchstart', 'touchend']) {
-            dialog.addEventListener(type, event => event.stopPropagation());
-        }
-        document.body.appendChild(dialog);
-        this.outcomeDialog = dialog;
+        this.grass = new GrassField((x, z) => this.terrain.sampleHeight(x, z), (x, z) => Math.hypot(x, z) > 12.5 && !LANDMARKS.some(l => Math.hypot(x - l.x, z - l.z) < 7));
+        this.scene.add(this.grass.mesh);
+        this.mountains = new MountainRange();
+        this.scene.add(this.mountains.mesh);
     }
 
     private showOutcome(outcome: Outcome): void {
-        if (this.outcome || !this.outcomeDialog) return;
+        if (this.outcome) return;
         this.outcome = outcome;
-        this.pointerTarget = document.pointerLockElement as HTMLElement | null || this.pointerTarget;
         this.director.setIntentEnabled(false);
         this.director.sword.weapon.mesh.visible = false;
         InputSystem.getInstance().exitPointerLock();
-        const panel = document.createElement('div');
-        panel.style.cssText = 'padding:36px;display:grid;gap:20px;';
-        const title = document.createElement('h2');
-        title.id = 'world-outcome-title';
-        title.style.cssText = 'margin:0;font-size:32px;font-weight:400;';
-        title.textContent = 'Rise again';
-        const description = document.createElement('p');
-        description.id = 'world-outcome-description';
-        description.style.cssText = 'margin:0;line-height:1.6;';
-        description.textContent = 'You fell. Respawn at the forge with full health; your blades and learned skills remain.';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = 'Respawn at forge';
-        button.addEventListener('click', () => this.resetEncounter(outcome));
-        panel.append(title, description, button);
-        this.outcomeDialog.replaceChildren(panel);
-        this.outcomeDialog.showModal();
-        button.focus();
-        this.notify('Defeated · respawn to continue your journey.');
+        const rival = this.director.nearestRival();
+        this.onDeath?.(rival && rival.engaged ? rival.name : null);
     }
 
-    private resetEncounter(outcome: Outcome): void {
-        if (this.outcome !== outcome) return;
+    /** Rise again at the forge: fresh body, rivals back at their ground. */
+    public respawn(): void {
         this.firstPersonController = this.createPlayerController();
         this.playerStats.currentHp = this.playerStats.maxHp;
         this.playerStats.currentStamina = this.playerStats.maxStamina;
@@ -784,28 +590,45 @@ export class WorldScene {
         this.director.revive();
         this.director.setIntentEnabled(true);
         this.director.sword.weapon.mesh.visible = true;
-        this.outcomeDialog?.close();
         this.outcome = null;
-        this.playerHUD.update();
-        this.updateObjective();
-        this.resumePointerLock();
     }
 
-    private notify(text: string): void {
-        if (text === this.lastStatus) return;
-        this.lastStatus = text;
-        window.dispatchEvent(new CustomEvent('world-status', { detail: { text } }));
+    private notify(_text: string): void {
+        // Status lines are now carried by the objective and reveals; kept for call sites.
     }
 
-    private updateObjective(): void {
-        if (!this.isInitialized || this.forgeOpen || this.outcome) return;
-        const player = this.firstPersonController.object.position;
-        if (this.isNearForge()) this.notify(`${this.getLocationName()} · E: forge a blade. B: ring the shrine bell when near it.`);
-        else if (Math.hypot(player.x, player.z) < 12) {
-            this.notify(`${this.getLocationName()} · Follow a path beyond the torii to roam. Forge at the shelter; practice on the straw dummies.`);
-        } else {
-            this.notify(this.getLocationName());
+    /** What the player is doing on this road, derived from the journey's real state. */
+    private objective(): Objective | null {
+        if (!this.isInitialized || this.titleMode) return null;
+        const remaining = LANDMARKS.filter(l => (this.journey.rivals[l.id]?.falls ?? 0) === 0);
+        const rival = this.director.nearestRival();
+        if (rival && !rival.engaged && rival.distance < 45) {
+            const place = LANDMARKS.find(l => l.rivalName === rival.name);
+            return { title: place?.name ?? 'A stranger', text: rival.drawn ? 'Steel is already drawn.' : 'Someone stands on the road ahead, waiting.' };
         }
+        if (remaining.length === 0) return { title: 'The quiet roads', text: 'Every swordsman of the mountain has been met. Return to the forge.' };
+        if (this.isNearForge()) return { title: 'The forge', text: 'A blade of your own making waits in the coals.' };
+        const n = remaining.length;
+        return { title: 'The mountain roads', text: `${n === 5 ? 'Five' : n === 4 ? 'Four' : n === 3 ? 'Three' : n === 2 ? 'Two' : 'One'} ${n === 1 ? 'swordsman waits' : 'swordsmen wait'} beyond the torii.` };
+    }
+
+    /** Controls are shown only where they help. */
+    private prompts(): Prompt[] {
+        if (!this.isInitialized || this.titleMode || this.forgeOpen) return [];
+        const me = this.director.player;
+        const pos = this.firstPersonController.object.position;
+        if (this.isNearForge()) return [{ key: 'E', label: 'Forge a blade' }];
+        const training = Math.hypot(pos.x, pos.z + 5) < 8;
+        const rival = this.director.nearestRival();
+        if (!me.drawn && (training || (rival && rival.distance < 14))) return [{ key: 'X', label: 'Draw the blade' }];
+        if (training && me.drawn) {
+            return [
+                { key: 'Click', label: 'Cut · move the mouse first' }, { key: 'R', label: 'Committed cut' },
+                { key: 'Hold F', label: 'Guard · flick to shift it' }, { key: 'T', label: 'Parry' },
+                { key: 'Q', label: 'Step' }, { key: 'V', label: 'Stance' }, { key: 'C', label: 'Wind Step' },
+            ];
+        }
+        return [];
     }
 
     public getPlayerController(): { getStats: () => PlayerStats['baseStats'] } {
@@ -820,7 +643,8 @@ export class WorldScene {
 
     public update(dt: number): void {
         if (!this.isInitialized) return;
-        this.playerHUD.update();
+        if (this.titleMode) { this.updateTitle(Math.min(dt, 0.05)); return; }
+        this.hud.update();
         if (this.playerStats.currentHp <= 0) {
             this.showOutcome('death');
             return;
@@ -839,27 +663,14 @@ export class WorldScene {
         if (this.atmosphere) this.atmosphere.update(dt, this.firstPersonController.object.position);
         this.resolveProps();
         if (this.playerStats.currentHp <= 0) {
-            this.playerHUD.update();
-            this.showOutcome('death');
+                this.showOutcome('death');
             return;
         }
         this.playerStats.update(dt);
-        this.playerHUD.update();
         this.interactableForge.update(this.firstPersonController.object.position, dt);
-        this.environmentManager.setLightingState('ethereal');
-        if (this.atmosphere) {
-            const sun = this.atmosphere.getSunState(), moon = this.atmosphere.getMoonState();
-            const light = moon.intensity > sun.intensity ? moon : sun;
-            this.environmentManager.applyExternalLighting(light.color, light.intensity, light.position, this.atmosphere.getNightFactor(), this.firstPersonController.object.position);
-            const fog = this.atmosphere.getFogState();
-            this.environmentManager.applyExternalFog(fog.color, fog.density, fog.background);
-            this.scene.environmentIntensity = 0.12 + 0.43 * (1 - this.atmosphere.getNightFactor());
-        } else {
-            this.environmentManager.update(dt);
-        }
-        if (this.grassMesh) {
-            this.grassUniforms.uTime.value += dt;
-        }
+        this.updateLighting(dt);
+        this.revealPlace();
+        this.updateNature(dt, this.camera.position);
         this.chunkTimer += dt;
         if (this.chunkTimer >= 0.2) {
             this.chunkTimer = 0;
@@ -871,7 +682,104 @@ export class WorldScene {
             this.saveTimer = 0;
             this.saveJourney();
         }
-        this.updateObjective();
+    }
+
+    private updateLighting(dt: number): void {
+        this.environmentManager.setLightingState('ethereal');
+        if (this.atmosphere) {
+            const sun = this.atmosphere.getSunState(), moon = this.atmosphere.getMoonState();
+            const light = moon.intensity > sun.intensity ? moon : sun;
+            this.environmentManager.applyExternalLighting(light.color, light.intensity, light.position, this.atmosphere.getNightFactor(), this.firstPersonController.object.position);
+            const fog = this.atmosphere.getFogState();
+            // Low sun: the air itself takes the warm light (aerial perspective toward the sun's colour).
+            const low = Math.max(0, 1 - Math.abs(sun.position.y) / 70) * (1 - this.atmosphere.getNightFactor());
+            fog.color.lerp(sun.color, low * 0.45);
+            fog.background.lerp(sun.color, low * 0.35);
+            this.environmentManager.applyExternalFog(fog.color, fog.density, fog.background);
+            this.scene.environmentIntensity = 0.12 + 0.43 * (1 - this.atmosphere.getNightFactor());
+            if (this.sky) {
+                this.sky.position.copy(this.camera.position);
+                this.sky.material.uniforms.sunPosition.value.copy(sun.position).normalize();
+                // At night the sky shader goes black; let the stars and moon carry it.
+                this.sky.visible = this.atmosphere.getNightFactor() < 0.98;
+            }
+        } else {
+            this.environmentManager.update(dt);
+        }
+    }
+
+    private updateNature(dt: number, at: THREE.Vector3): void {
+        const wind = this.atmosphere?.getWindStrength() ?? 0.3;
+        this.grass?.update(dt, at, wind);
+        const fog = this.atmosphere?.getFogState();
+        if (fog && this.mountains) this.mountains.update(at, fog.background.clone().lerp(fog.color, 0.4));
+    }
+
+    /** A new place is named once, in brush, as the player arrives. */
+    private revealPlace(): void {
+        const place = this.getLocationName();
+        if (place === this.lastPlace) return;
+        const first = this.lastPlace === '';
+        this.lastPlace = place;
+        if (!first && place !== 'The Wilds' && uiState.state !== 'duel') this.hud.showReveal(place, '', '', 2.6);
+    }
+
+    /**
+     * Title screen: the world keeps living (wind, light, grass) under a slow camera, with the
+     * player's swordsman standing at the edge of the courtyard looking out at the mountains.
+     */
+    private updateTitle(dt: number): void {
+        this.titleTime += dt;
+        // The title always stands in late golden light; the journey's own clock is kept aside.
+        if (this.atmosphere && this.atmosphere.getTimeOfDay() !== TITLE_HOUR) {
+            if (this.heldTime === null) this.heldTime = this.atmosphere.getTimeOfDay();
+            this.atmosphere.setTimeOfDay(TITLE_HOUR);
+        }
+        const spot = new THREE.Vector3(-18, 0, 24);
+        spot.y = this.terrain.sampleHeight(spot.x, spot.z);
+        const look = new THREE.Vector3(-200, 30, 30);
+        if (!this.titleFigure && this.titleAssets) {
+            this.titleFigure = new Swordsman(this.titleAssets, PLAYER_LOOK);
+            this.scene.add(this.titleFigure);
+        }
+        if (this.titleFigure) {
+            this.titleFigure.visible = true;
+            const facing = Math.atan2(look.x - spot.x, look.z - spot.z);
+            const d = this.director.player;
+            const idle = { ...d, phase: 'sheathed' as const, drawn: false, attack: null, pos: { x: spot.x, z: spot.z }, vel: { x: 0, z: 0 }, facing, stamina: 100, composure: 1, posture: 0 };
+            this.titleFigure.sync(idle, spot.y, dt);
+        }
+        const drift = Math.sin(this.titleTime * 0.05) * 0.6;
+        // Over the shoulder, a little behind and to the right, the horizon in the upper third.
+        const cx = spot.x + 4.6, cz = spot.z + 2.6 + drift;
+        const cy = Math.max(this.terrain.sampleHeight(cx, cz), spot.y) + 1.9 + drift * 0.15;
+        this.camera.position.set(cx, cy, cz);
+        this.camera.lookAt(spot.x - 30, Math.max(cy - 0.8, this.terrain.sampleHeight(spot.x - 30, spot.z + 1.5) + 2), spot.z + 1.5);
+        this.director.sword.weapon.mesh.visible = false;
+        if (this.atmosphere) { this.atmosphere.update(dt, this.camera.position); this.atmosphere.setTimeOfDay(TITLE_HOUR); }
+        this.updateLighting(dt);
+        this.updateNature(dt, this.camera.position);
+        this.chunkTimer += dt;
+        if (this.chunkTimer >= 0.5) { this.chunkTimer = 0; this.updateTerrain(); }
+        if (this.structures) this.structures.update(this.camera.position, dt);
+    }
+
+    /** Leave the title: hand the camera back to the walker. */
+    public beginPlay(): void {
+        this.titleMode = false;
+        if (this.atmosphere && this.heldTime !== null) this.atmosphere.setTimeOfDay(this.heldTime);
+        this.heldTime = null;
+        if (this.titleFigure) this.titleFigure.visible = false;
+        this.firstPersonController = this.createPlayerController();
+        this.director.sword.weapon.mesh.visible = true;
+        this.director.setIntentEnabled(true);
+        this.lastPlace = '';
+    }
+
+    public enterTitle(): void {
+        this.saveJourney();
+        this.titleMode = true;
+        this.director.setIntentEnabled(false);
     }
 
     private updateAudio(dt: number): void {
@@ -955,6 +863,10 @@ export class WorldScene {
 
     public getController(): FirstPersonController {
         return this.firstPersonController;
+    }
+
+    public getInventory(): InventorySystem {
+        return this.inventorySystem;
     }
 
     public getDirector(): DuelDirector {
