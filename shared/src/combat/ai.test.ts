@@ -78,7 +78,7 @@ function encounterAgainstRightGuard(memory: RivalMemory, seed: number): { leftSh
     foe.posture = 0;
     foe.stamina = 100;
   }
-  const lines = events.filter(e => e.a === 'ai' && e.type === 'attack_start' && e.kind !== 'wind_step').map(e => ATTACKS[e.kind!].line);
+  const lines = events.filter(e => e.a === 'ai' && e.type === 'attack_start' && e.kind !== 'wind_step').map(e => ATTACKS[e.kind as keyof typeof ATTACKS].line);
   ai.conclude(true);
   return { leftShare: lines.filter(l => l === 'left').length / Math.max(1, lines.length), events };
 }
