@@ -24,6 +24,15 @@
         "--workspace=server"
       ],
       "port": 2567
+    },
+    {
+      "name": "ronin-prod",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "serve"
+      ],
+      "port": 8080
     }
   ]
 }

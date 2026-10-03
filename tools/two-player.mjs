@@ -14,7 +14,7 @@ const open = async (q = '') => {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(`http://localhost:3000/${q}`);
+  await page.goto(`${process.env.RONIN_URL ?? 'http://localhost:3000/'}${q}`);
   await page.waitForFunction(() => !!document.querySelector('#r-mp') && [...document.querySelectorAll('.r-scr.title .r-menu button')].length > 0, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
   return { page, errors };
