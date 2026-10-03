@@ -1,5 +1,4 @@
-import { PlayerStats, type BaseStats } from '../player/PlayerStats';
-import { DefaultSkillTree, SkillTreeSystem } from '../player/SkillTreeSystem';
+import type { PlayerStats } from '../player/PlayerStats';
 import type { Weapon } from '../forge/RecipeManager';
 import { createForgedWeapon, type BladeGeometry } from '../forge/physics';
 import type { BlendedMetallurgy } from '../forge/materials';
@@ -14,8 +13,8 @@ export interface JourneyState {
     position: { x: number; y: number; z: number };
     time: number;
     totalWorldTime: number;
-    stats: { base: BaseStats; level: number; experience: number; hp: number; stamina: number; composure: number };
-    skills: { unlocked: string[]; points: number };
+    /** Where the body's resources stood. There are no levels or stat points: skill is the player's. */
+    stats: { hp: number; stamina: number; composure: number };
     weapons: Weapon[];
     activeIndex: number;
     rivals: Record<RivalId, RivalMemory>;
@@ -34,8 +33,8 @@ export function starterWeapon(): Weapon {
 export function freshJourney(): JourneyState {
     return {
         version: 1, position: { x: 0, y: 1.7, z: 8 }, time: 0.85, totalWorldTime: 0,
-        stats: { base: { strength: 10, agility: 10, vitality: 10, endurance: 10 }, level: 1, experience: 0, hp: 200, stamina: 100, composure: 200 },
-        skills: { unlocked: [], points: 4 }, weapons: [starterWeapon()], activeIndex: 0,
+        stats: { hp: 200, stamina: 100, composure: 200 },
+        weapons: [starterWeapon()], activeIndex: 0,
         rivals: Object.fromEntries(RIVAL_IDS.map(id => [id, { encounters: 0, wins: 0, falls: 0, defeatedUntil: 0 }])) as Record<RivalId, RivalMemory>
     };
 }
@@ -67,25 +66,14 @@ export function validateJourney(value: unknown): JourneyState | null {
     const data = object(value);
     if (data.version !== 1) return null;
     const result = freshJourney();
-    const pos = object(data.position), stats = object(data.stats), base = object(stats.base), skills = object(data.skills);
+    // Older saves also carried level, experience, base stats and skill points; they are dropped.
+    const pos = object(data.position), stats = object(data.stats);
     result.position = { x: number(pos.x, 0, -100000, 100000), y: number(pos.y, 1.7, -100, 200), z: number(pos.z, 8, -100000, 100000) };
     result.time = number(data.time, 0.32, 0, 1) % 1;
     result.totalWorldTime = number(data.totalWorldTime, 0, 0, 1e9);
-    for (const key of Object.keys(result.stats.base) as (keyof BaseStats)[]) result.stats.base[key] = number(base[key], 10, 1, 200);
-    result.stats.level = Math.max(1, integer(stats.level, 1, 100));
-    result.stats.experience = number(stats.experience, 0, 0, result.stats.level * 1000 - 1);
     result.stats.hp = number(stats.hp, 200, 0, 5000);
     result.stats.stamina = number(stats.stamina, 100, 0, 5000);
     result.stats.composure = number(stats.composure, 200, 0, 5000);
-    const requested = new Set(Array.isArray(skills.unlocked) ? skills.unlocked.slice(0, 64).filter(id => typeof id === 'string') : []);
-    let budget = 4 + (result.stats.level - 1) * 2;
-    for (const node of DefaultSkillTree) {
-        if (requested.has(node.id) && node.requirements.every(id => result.skills.unlocked.includes(id)) && budget >= node.cost) {
-            result.skills.unlocked.push(node.id);
-            budget -= node.cost;
-        }
-    }
-    result.skills.points = budget;
     const rawWeapons = Array.isArray(data.weapons) ? data.weapons.slice(0, 32) : [];
     result.weapons = rawWeapons.map(entry => equipment(entry) ?? starterWeapon());
     if (!result.weapons.length) result.weapons.push(starterWeapon());
@@ -99,27 +87,11 @@ export function validateJourney(value: unknown): JourneyState | null {
     return result;
 }
 
-export function restoreSkills(stats: PlayerStats, state: JourneyState, swordSchools?: any): SkillTreeSystem {
-    stats.baseStats = { ...state.stats.base };
-    stats.level = state.stats.level;
-    stats.experience = state.stats.experience;
-    stats.unlockedTechniques.clear();
-    stats.recalculateDerivedStats();
-    const system = new SkillTreeSystem(stats, null);
-    for (const id of state.skills.unlocked) system.unlockNode(id);
+/** Put the saved resources back into the live stats. */
+export function restoreResources(stats: PlayerStats, state: JourneyState): void {
     stats.currentHp = Math.min(stats.maxHp, state.stats.hp);
     stats.currentStamina = Math.min(stats.maxStamina, state.stats.stamina);
     stats.currentComposure = Math.min(stats.maxComposure, state.stats.composure);
-    return system;
-}
-
-export function unmodifiedBase(stats: PlayerStats, system: SkillTreeSystem): BaseStats {
-    const base = { ...stats.baseStats };
-    for (const node of system.getNodes()) {
-        if (!system.isNodeUnlocked(node.id)) continue;
-        for (const key of Object.keys(base) as (keyof BaseStats)[]) base[key] -= node.statModifiers[key] ?? 0;
-    }
-    return base;
 }
 
 export function loadJourney(storage?: Pick<Storage, 'getItem'>): JourneyState | null {

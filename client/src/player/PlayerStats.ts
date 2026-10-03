@@ -6,35 +6,6 @@ export interface BaseStats {
 }
 
 export class PlayerStats {
-    // Level and XP
-    public level: number = 1;
-    public experience: number = 0;
-
-    // Skills and Techniques
-    public unlockedTechniques: Set<string> = new Set();
-    private levelUpListeners = new Set<(level: number) => void>();
-
-    public onLevelUp(listener: (level: number) => void): () => void {
-        this.levelUpListeners.add(listener);
-        return () => this.levelUpListeners.delete(listener);
-    }
-
-    public applyStatModifiers(modifiers: Partial<BaseStats>): void {
-        for (const key of Object.keys(this.baseStats) as Array<keyof BaseStats>) {
-            const amount = modifiers[key];
-            if (amount !== undefined && Number.isFinite(amount)) this.baseStats[key] += amount;
-        }
-        this.recalculateDerivedStats();
-    }
-
-    public hasTechnique(id: string): boolean {
-        return this.unlockedTechniques.has(id);
-    }
-
-    public unlockTechnique(id: string): void {
-        this.unlockedTechniques.add(id);
-    }
-
     // Core attributes
     public baseStats: BaseStats;
 
@@ -139,40 +110,6 @@ export class PlayerStats {
         this.currentHp = Math.min(this.currentHp, this.maxHp);
         this.currentStamina = Math.min(this.currentStamina, this.maxStamina);
         this.currentComposure = Math.min(this.currentComposure, this.maxComposure);
-    }
-
-    /**
-     * Adds experience and handles level up logic.
-     * @param amount Experience points to gain.
-     */
-    public gainExperience(amount: number): void {
-        if (!Number.isFinite(amount) || amount <= 0) return;
-        this.experience += amount;
-        this.checkLevelUp();
-    }
-
-    private checkLevelUp(): void {
-        while (this.experience >= this.level * 1000) {
-            this.experience -= this.level * 1000;
-            this.levelUp();
-        }
-    }
-
-    private levelUp(): void {
-        this.level++;
-        // Stat growth on level up
-        this.baseStats.strength += 1;
-        this.baseStats.agility += 1;
-        this.baseStats.vitality += 1;
-        this.baseStats.endurance += 1;
-
-        this.recalculateDerivedStats();
-
-        // Heal fully on level up
-        this.currentHp = this.maxHp;
-        this.currentStamina = this.maxStamina;
-        this.currentComposure = this.maxComposure;
-        this.levelUpListeners.forEach(listener => listener(this.level));
     }
 
     /**

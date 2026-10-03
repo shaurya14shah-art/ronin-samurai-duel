@@ -20,8 +20,6 @@ import { Terrain } from './Terrain';
 import { Structures } from './Structures';
 import { Atmosphere, type Weather } from './Atmosphere';
 import { InventorySystem } from '../inventory/InventorySystem';
-import { SkillTreeSystem } from '../player/SkillTreeSystem';
-import { SwordSchoolSystem, SwordSchool } from '../progression/SwordSchools';
 import { ForgeSession } from '../forge/ForgeSession';
 import { Smithy } from './Smithy';
 import { uiState } from '../ui/UIState';
@@ -31,7 +29,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 
 import { Soundscape } from '../audio/Soundscape';
 import { soundEngine } from '../audio/SoundEngine';
-import { freshJourney, loadJourney, storeJourney, restoreSkills, unmodifiedBase, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
+import { freshJourney, loadJourney, storeJourney, restoreResources, JOURNEY_KEY, type JourneyState, type RivalId } from './JourneySave';
 import { groundMaterial, plantCedars, isMeadow, GrassField, MountainRange, loadRocks, placeRocks } from './Nature';
 import { bambooClumps, plantBamboo } from './Bamboo';
 import { architecturePalette, building, stoneLantern, timber, torii, setArchitectureNight } from './Architecture';
@@ -67,7 +65,6 @@ export class WorldScene {
     private titleAssets?: Awaited<ReturnType<typeof loadSwordsmanAssets>>;
     private lastPlace = '';
     private inventorySystem: InventorySystem;
-    private skillTreeSystem: SkillTreeSystem;
     private journey = loadJourney() ?? freshJourney();
     private savedJourney = loadJourney() !== null;
     private totalWorldTime = 0;
@@ -99,7 +96,6 @@ export class WorldScene {
     private chunkTimer = 0;
     private structures?: Structures;
     private atmosphere?: Atmosphere;
-    private swordSchoolSystem?: SwordSchoolSystem;
 
     constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private renderer?: THREE.WebGLRenderer) {
         this.environmentManager = new EnvironmentManager(scene);
@@ -148,11 +144,9 @@ export class WorldScene {
         for (const weapon of this.journey.weapons) this.inventorySystem.addWeapon(weapon);
         this.inventorySystem.equipWeapon(this.journey.activeIndex);
 
-        this.skillTreeSystem = restoreSkills(this.playerStats, this.journey, null);
-        this.swordSchoolSystem = new SwordSchoolSystem(this.playerStats, this.skillTreeSystem);
+        restoreResources(this.playerStats, this.journey);
         this.interactableForge = new InteractableForge(() => this.openForge());
         this.interactableForge.getMesh().position.set(0, 0, 0);
-        this.skillTreeSystem.onChange(() => this.saveJourney());
         (window as any).__worldScene = this;
         window.addEventListener('pagehide', () => { this.saveJourney(); this.soundscape.setMuted(true); });
         document.addEventListener('visibilitychange', () => {
@@ -324,10 +318,6 @@ export class WorldScene {
             event.preventDefault();
             event.stopImmediatePropagation();
             if (!event.repeat) this.openForge();
-        } else if (event.code === 'KeyG' && this.swordSchoolSystem) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            if (!event.repeat) this.cycleSchool();
         } else if (event.key === 'Alt' && !event.repeat && input.isPointerLocked) {
             event.preventDefault();
             input.exitPointerLock();
@@ -409,12 +399,6 @@ export class WorldScene {
         this.director.sword.weapon.mesh.visible = true;
         this.resumePointerLock();
     }
-
-    private cycleSchool(): void {
-        this.resumePointerLock();
-        return;
-    }
-    
 
 
     private resumePointerLock(): void {
@@ -997,8 +981,7 @@ export class WorldScene {
         this.journey.position = { x: player.x, y: player.y, z: player.z };
         this.journey.time = this.atmosphere?.getTimeOfDay() ?? 0.32;
         this.journey.totalWorldTime = this.totalWorldTime;
-        this.journey.stats = { base: unmodifiedBase(this.playerStats, this.skillTreeSystem), level: this.playerStats.level, experience: this.playerStats.experience, hp: this.playerStats.currentHp, stamina: this.playerStats.currentStamina, composure: this.playerStats.currentComposure };
-        this.journey.skills = { unlocked: this.skillTreeSystem.getUnlockedNodes(), points: this.skillTreeSystem.getAvailablePoints() };
+        this.journey.stats = { hp: this.playerStats.currentHp, stamina: this.playerStats.currentStamina, composure: this.playerStats.currentComposure };
         this.journey.weapons = this.inventorySystem.getWeapons().map(weapon => structuredClone(weapon));
         this.journey.activeIndex = this.inventorySystem.getActiveIndex();
         const ok = storeJourney(this.journey);
