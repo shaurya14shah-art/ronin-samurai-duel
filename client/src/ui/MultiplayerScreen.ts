@@ -1,4 +1,4 @@
-import { NetDuel, SERVER_URL } from '../net/NetDuel';
+import { NetDuel, SERVER_URL, formatRecord, type DuelRecord } from '../net/NetDuel';
 import { uiState } from './UIState';
 
 // Multiplayer: one-on-one duels on a server that runs the same rules and is the only judge.
@@ -6,6 +6,16 @@ import { uiState } from './UIState';
 // screen shows what is true: who has joined, from where, and how far away the server is.
 
 const NAME_KEY = 'ronin.name.v1';
+/** Your record as the server last reported it (the server is the source; this is a cache). */
+const RECORD_KEY = 'ronin.onlineRecord.v1';
+
+export function rememberRecord(r: DuelRecord | undefined): void {
+    if (!r) return;
+    try { localStorage.setItem(RECORD_KEY, JSON.stringify(r)); } catch { /* private mode */ }
+}
+function lastRecord(): DuelRecord | null {
+    try { const r = JSON.parse(localStorage.getItem(RECORD_KEY) ?? 'null'); return r && typeof r.wins === 'number' ? r : null; } catch { return null; }
+}
 
 const CSS = `
 #r-mp { z-index: 46; pointer-events: none; background: linear-gradient(90deg, rgba(5,5,4,.55), rgba(5,5,4,.2) 40%, rgba(5,5,4,.9)); }
@@ -26,12 +36,18 @@ const CSS = `
 @keyframes r-mp-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 #r-mp .err { color: #d79a85; }
 #r-mp .joinrow { display: flex; gap: 16px; align-items: center; }
+#r-mp .open { display: grid; gap: 6px; justify-items: end; }
+#r-mp .open button { all: unset; cursor: pointer; font: 400 calc(15px * var(--ui-scale)) var(--font-serif); color: var(--ink-dim, #cfc6b4); padding: 2px 0; }
+#r-mp .open button:hover, #r-mp .open button:focus-visible { color: var(--gold); }
+#r-mp .open button .rec { font: 500 calc(11px * var(--ui-scale)) var(--font-sans); letter-spacing: .14em; margin-left: 10px; opacity: .7; }
 `;
 
 export class MultiplayerScreen {
     readonly root = document.createElement('section');
     private status = document.createElement('div');
     private menu = document.createElement('div');
+    private open$ = document.createElement('div');
+    private listTimer = 0;
     private net: NetDuel | null = null;
     private timer = 0;
     onClose: () => void = () => {};
@@ -59,7 +75,8 @@ export class MultiplayerScreen {
         name.appendChild(input);
         this.status.className = 'status';
         this.menu.className = 'r-menu';
-        side.append(name, this.status, this.menu);
+        this.open$.className = 'open';
+        side.append(name, this.status, this.menu, this.open$);
         this.root.appendChild(side);
         document.body.appendChild(this.root);
         this.root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); this.back(); } });
@@ -78,6 +95,7 @@ export class MultiplayerScreen {
 
     close(): void {
         window.clearInterval(this.timer);
+        window.clearInterval(this.listTimer);
         this.root.classList.remove('is-open');
         uiState.close('multiplayer');
     }
@@ -105,7 +123,11 @@ export class MultiplayerScreen {
 
     private showMain(): void {
         window.clearInterval(this.timer);
-        this.say('');
+        const rec = lastRecord();
+        this.say(rec ? `<span class="r-eyebrow">Your record in the ring</span><span class="big">${formatRecord(rec)}</span><span class="r-micro">wins – losses, as the server judged them</span>` : '');
+        void this.listOpen();
+        window.clearInterval(this.listTimer);
+        this.listTimer = window.setInterval(() => void this.listOpen(), 3000);
         this.items([
             ['Quick duel', () => this.connect(() => NetDuel.quick(this.name()))],
             ['Host a private duel', () => this.connect(() => NetDuel.host(this.name()))],
@@ -113,6 +135,26 @@ export class MultiplayerScreen {
             ['Train alone', () => this.onTrain()],
             ['Return', () => this.back()],
         ]);
+    }
+
+    /** Public duels with someone already waiting in the ring. */
+    private async listOpen(): Promise<void> {
+        let open: Awaited<ReturnType<typeof NetDuel.openDuels>> = [];
+        try { open = await NetDuel.openDuels(); } catch { /* no server: connecting will say so */ }
+        if (!this.isOpen || this.net) return;
+        this.open$.replaceChildren();
+        if (!open.length) return;
+        const head = document.createElement('span');
+        head.className = 'r-eyebrow';
+        head.textContent = 'Waiting in the ring';
+        this.open$.appendChild(head);
+        for (const d of open.slice(0, 6)) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.innerHTML = `${escape(d.host)}<span class="rec">${formatRecord(d.record)}</span>`;
+            b.addEventListener('click', () => this.connect(() => NetDuel.join(d.code, this.name())));
+            this.open$.appendChild(b);
+        }
     }
 
     private name(): string {
@@ -136,6 +178,8 @@ export class MultiplayerScreen {
     }
 
     private async connect(make: () => Promise<NetDuel>): Promise<void> {
+        window.clearInterval(this.listTimer);
+        this.open$.replaceChildren();
         this.say('<span class="big dots">Finding the way</span>');
         this.items([['Cancel', () => this.back()]]);
         try {
@@ -150,12 +194,13 @@ export class MultiplayerScreen {
             return;
         }
         const net = this.net!;
+        rememberRecord(net.records[net.you]);
         const render = () => {
             const foe = net.opponentId;
-            const code = net.room.roomId;
+            const code = net.code;
             const where = 'The ring in the forge courtyard';
             this.say(foe
-                ? `<span class="r-eyebrow">Matched</span><span class="big">${escape(net.names[foe])}</span><span class="r-micro">${where} · server ${net.pingMs} ms away</span>`
+                ? `<span class="r-eyebrow">Matched</span><span class="big">${escape(net.names[foe])}</span><span class="r-micro">${net.records[foe] ? `record ${formatRecord(net.records[foe])} · ` : ''}${where} · server ${net.pingMs} ms away</span>`
                 : `<span class="big dots">Searching for an opponent</span><span class="r-micro">Share this code to duel a friend</span><span class="code">${escape(code)}</span><span class="r-micro">server ${net.pingMs} ms away</span>`);
         };
         render();

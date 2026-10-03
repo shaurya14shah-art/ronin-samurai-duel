@@ -11,7 +11,8 @@ import { DuelDirector } from '../duel/DuelDirector';
 import { LANDMARKS } from './Landmarks';
 import { ROUTES } from './Structures';
 import type { MapSource } from '../ui/MapScreen';
-import type { NetDuel } from '../net/NetDuel';
+import { formatRecord, type NetDuel } from '../net/NetDuel';
+import { rememberRecord } from '../ui/MultiplayerScreen';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
@@ -362,6 +363,7 @@ export class WorldScene {
         this.director.setIntentEnabled(true);
         this.director.sword.weapon.mesh.visible = true;
         net.onResult = r => {
+            rememberRecord(net.records[net.you]);
             const youWon = r.winner === net.you;
             const other = net.names[net.opponentId ?? ''] ?? 'your opponent';
             uiState.cinematic(4);
@@ -369,6 +371,9 @@ export class WorldScene {
         };
         net.onJoined = (_id, name) => this.hud.showReveal(name, 'enters the ring', 'An online duel', 3);
         net.onLeft = () => this.hud.showReveal('Alone', 'Your opponent has left the ring.', '', 3);
+        net.onConnection = c => {
+            if (c === 'lost') this.hud.showReveal('Connection lost', 'The server could not be reached again. Leave the duel from the pause menu.', '', 5);
+        };
     }
 
     public leaveOnline(): void {
@@ -656,7 +661,11 @@ export class WorldScene {
         const net = this.director.online;
         if (net) {
             const foe = net.opponentId;
-            return { title: `Online duel · round ${net.latest?.round ?? 1}`, text: foe ? `Against ${net.names[foe]} · ${net.pingMs} ms` : 'Waiting in the ring for an opponent.' };
+            const rec = (id: string | null) => (id && net.records[id] ? ` (${formatRecord(net.records[id])})` : '');
+            const text = net.connection === 'reconnecting' ? 'Connection dropped · rejoining the ring…'
+                : net.connection === 'lost' ? 'Connection lost · leave from the pause menu'
+                : foe ? `Against ${net.names[foe]}${rec(foe)} · ${net.pingMs} ms` : 'Waiting in the ring for an opponent.';
+            return { title: `Online duel · round ${net.latest?.round ?? 1}${rec(net.you)}`, text };
         }
         const remaining = LANDMARKS.filter(l => (this.journey.rivals[l.id]?.falls ?? 0) === 0);
         const rival = this.director.nearestRival();

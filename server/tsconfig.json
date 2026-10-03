@@ -25,6 +25,7 @@
   ],
   "exclude": [
     "../shared/src/**/*.test.ts",
+    "src/**/*.test.ts",
     "../shared/src/combat/testkit.ts"
   ]
 }

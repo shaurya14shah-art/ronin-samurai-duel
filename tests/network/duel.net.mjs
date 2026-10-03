@@ -2,19 +2,22 @@
 //   npm run dev:server   (ws://localhost:2567)
 //   node tests/network/duel.net.mjs
 //
-// Two real clients join one room. The server must: seat them, run the sim, resolve a cut it
-// was asked for by intent only, ignore a client claiming damage or teleporting, and report
-// state to both sides.
+// Two real clients join one room. The server must: list a public duel that is waiting, seat
+// them, run the sim, resolve a cut it was asked for by intent only, ignore a client claiming
+// damage or teleporting, report state to both sides, record the result against each side's
+// identity, and give a dropped player their seat back.
 
 import { Client } from 'colyseus.js';
 import assert from 'node:assert/strict';
 
 const url = process.env.RONIN_SERVER ?? 'ws://localhost:2567';
+const http = url.replace(/^ws/, 'http');
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const idA = crypto.randomUUID(), idB = crypto.randomUUID();
 
 function track(room) {
   const s = { you: null, snap: null, events: [], results: [] };
-  room.onMessage('welcome', m => { s.you = m.you; });
+  room.onMessage('welcome', m => { s.you = m.you; s.records = m.records; });
   room.onMessage('snap', m => { s.snap = m; s.events.push(...m.events); });
   room.onMessage('result', m => s.results.push(m));
   room.onMessage('joined', () => {});
@@ -23,10 +26,21 @@ function track(room) {
   return s;
 }
 
-const a = await new Client(url).create('duel', { name: 'Tester A', private: true });
+// A public duel with one fighter waiting is listed; a private one is not.
+const lone = await new Client(url).create('duel', { name: 'Lone Tester' });
+await wait(200);
+let open = await (await fetch(`${http}/duels`)).json();
+assert.ok(open.some(d => d.code === lone.roomId && d.host === 'Lone Tester'), 'a waiting public duel is listed');
+await lone.leave();
+
+const a = await new Client(url).create('duel', { name: 'Tester A', private: true, identity: idA });
 const sa = track(a);
-const b = await new Client(url).joinById(a.roomId, { name: 'Tester B' });
-const sb = track(b);
+await wait(200);
+open = await (await fetch(`${http}/duels`)).json();
+assert.ok(!open.some(d => d.code === a.roomId), 'a private duel is not listed');
+const clientB = new Client(url);
+let b = await clientB.joinById(a.roomId, { name: 'Tester B', identity: idB });
+let sb = track(b);
 await wait(400);
 assert.ok(sa.you && sb.you && sa.you !== sb.you, 'both seated in different slots');
 
@@ -66,7 +80,33 @@ assert.ok(Math.hypot(foe().pos.x, foe().pos.z - -20) < 10, 'the teleport claim w
 assert.ok(sb.events.some(e => e.type === 'hit'), 'the struck client saw it too');
 assert.equal(JSON.stringify(sa.snap.state.fighters.map(f => f.vitality)), JSON.stringify(sb.snap.state.fighters.map(f => f.vitality)), 'both clients agree');
 
+const cut = hit.contact, dealt = (vitBefore - foe().vitality).toFixed(1);
+assert.deepEqual(sa.records[sa.you], { wins: 0, losses: 0 }, 'a new identity starts with no record');
+
+// B drops without saying goodbye; the seat is held and B takes it back.
+const token = b.reconnectionToken;
+b.connection.close(3000, 'network drop'); // not 4000: that code means a consented leave
+await wait(500);
+b = await clientB.reconnect(token);
+sb = track(b);
+sb.you = 'p1';
+await wait(300);
+assert.ok(sb.snap && sb.snap.state.fighters.some(f => f.id === sb.you), 'the reconnected player is still in the duel');
+
+// Finish the duel: A cuts until the server declares a result; it is recorded for both identities.
+for (let i = 0; i < 400 && !sa.results.length; i++) {
+  const shot = i % 50 === 0 ? { attack: { dir: 'diag_l', committed: false } } : {};
+  a.send('input', { facing: facingTo(me(), foe()), move: { x: 0, z: 0 }, ...shot });
+  b.send('input', { facing: facingTo(foe(), me()), move: { x: 0, z: 0 } });
+  await wait(1000 / 30);
+}
+const result = sa.results[0];
+assert.ok(result, 'the duel ended');
+assert.equal(result.winner, sa.you);
+assert.deepEqual(result.records[sa.you], { wins: 1, losses: 0 }, 'the winner is recorded');
+assert.deepEqual(result.records[sb.you], { wins: 0, losses: 1 }, 'the loser is recorded');
+
 await a.leave();
 await b.leave();
-console.log(`ok · ${hit.contact} cut, ${(vitBefore - foe().vitality).toFixed(1)} vitality, cheat ignored, clients agree`);
+console.log(`ok · listed, ${cut} cut, ${dealt} vitality, cheat ignored, clients agree, reconnected, result recorded`);
 process.exit(0);
