@@ -6,9 +6,17 @@ import type { DuelistInput, NetSnapshot } from '@ronin/combat';
 // shared `Predictor` (driven by DuelDirector). A dropped connection is rejoined automatically
 // while the server holds the seat (20 s).
 
-const HOST = typeof location !== 'undefined' ? location.hostname : 'localhost';
-export const SERVER_URL = `ws://${HOST}:2567`;
-const HTTP_URL = `http://${HOST}:2567`;
+// Where the game server is: VITE_RONIN_SERVER if set at build time; the Vite dev server (port
+// 3000) talks to :2567 on the same host; otherwise the page was served by the game server
+// itself, so it is the page's own origin (wss on https).
+const HTTP_URL: string = (() => {
+    const env = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_RONIN_SERVER;
+    if (env) return env.replace(/\/$/, '');
+    if (typeof location === 'undefined') return 'http://localhost:2567';
+    if (location.port === '3000') return `${location.protocol}//${location.hostname}:2567`;
+    return location.origin;
+})();
+export const SERVER_URL = HTTP_URL.replace(/^http/, 'ws');
 
 /** Dev aid: `?lag=150` adds 150 ms each way, to feel and test prediction on a local server. */
 const LAG_MS = (() => {
@@ -32,13 +40,75 @@ export function myIdentity(): string {
 }
 
 export interface DuelRecord { wins: number; losses: number }
-export interface OpenDuel { code: string; host: string; record: DuelRecord | null }
+export interface Session { token: string; account: { id: string; name: string } }
+
+// ── Accounts ───────────────────────────────────────────────────────────────────────────────
+const SESSION_KEY = 'ronin.session.v1';
+
+export function currentSession(): Session | null {
+    try {
+        const s = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+        return s && typeof s.token === 'string' && s.account?.name ? s : null;
+    } catch { return null; }
+}
+
+function storeSession(s: Session | null): void {
+    try { if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s)); else localStorage.removeItem(SESSION_KEY); } catch { /* private mode */ }
+}
+
+async function authCall(path: string, body: unknown, token?: string): Promise<{ account: Session['account']; token?: string; record?: DuelRecord }> {
+    const res = await fetch(`${HTTP_URL}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `The server answered ${res.status}.`);
+    return data;
+}
+
+/** Create an account; signs in on success. */
+export async function register(name: string, password: string): Promise<{ session: Session; record: DuelRecord | null }> {
+    const r = await authCall('/auth/register', { name, password });
+    const session = { token: r.token!, account: r.account };
+    storeSession(session);
+    return { session, record: r.record ?? null };
+}
+
+export async function signIn(name: string, password: string): Promise<{ session: Session; record: DuelRecord | null }> {
+    const r = await authCall('/auth/login', { name, password });
+    const session = { token: r.token!, account: r.account };
+    storeSession(session);
+    return { session, record: r.record ?? null };
+}
+
+/** Check the stored session with the server; forgets it if it has expired. */
+export async function checkSession(): Promise<{ session: Session; record: DuelRecord | null } | null> {
+    const s = currentSession();
+    if (!s) return null;
+    try {
+        const r = await authCall('/auth/me', undefined, s.token);
+        return { session: s, record: r.record ?? null };
+    } catch (e) {
+        if (/signed in|401/i.test(String((e as Error).message))) storeSession(null);
+        throw e;
+    }
+}
+
+export async function signOut(): Promise<void> {
+    const s = currentSession();
+    storeSession(null);
+    if (s) await authCall('/auth/logout', {}, s.token).catch(() => {});
+}
+export interface OpenDuel { code: string; host: string; record: DuelRecord | null; verified: boolean }
 export type Connection = 'live' | 'reconnecting' | 'lost';
 
 export class NetDuel {
     you = '';
     names: Record<string, string> = {};
     records: Record<string, DuelRecord> = {};
+    /** Fighter id → whether that name is a signed-in account (otherwise a guest). */
+    verified: Record<string, boolean> = {};
     latest: NetSnapshot | null = null;
     pingMs = 0;
     connection: Connection = 'live';
@@ -60,16 +130,17 @@ export class NetDuel {
 
     private attach(room: Room): void {
         this.room = room;
-        room.onMessage('welcome', (m: { you: string; names: Record<string, string>; records?: Record<string, DuelRecord> }) => {
-            this.you = m.you; this.names = m.names; this.records = m.records ?? {};
+        room.onMessage('welcome', (m: { you: string; names: Record<string, string>; records?: Record<string, DuelRecord>; verified?: Record<string, boolean> }) => {
+            this.you = m.you; this.names = m.names; this.records = m.records ?? {}; this.verified = m.verified ?? {};
         });
         room.onMessage('snap', (s: NetSnapshot) => later(() => { this.latest = s; this.names = s.names; this.onSnap(s); }));
         room.onMessage('result', (r: { winner: string | null; loser: string; round: number; records?: Record<string, DuelRecord> }) => {
             if (r.records) this.records = r.records;
             this.onResult(r);
         });
-        room.onMessage('joined', (m: { id: string; name: string; record?: DuelRecord }) => {
+        room.onMessage('joined', (m: { id: string; name: string; record?: DuelRecord; verified?: boolean }) => {
             this.names[m.id] = m.name;
+            this.verified[m.id] = !!m.verified;
             if (m.record) this.records[m.id] = m.record;
             this.onJoined(m.id, m.name);
         });
@@ -101,19 +172,25 @@ export class NetDuel {
         this.onConnection(c);
     }
 
+    /** Join options: signed in, the account plays; otherwise a guest with this browser's identity. */
+    private static options(name: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+        const s = currentSession();
+        return { name, identity: myIdentity(), ...(s ? { token: s.token } : {}), ...extra };
+    }
+
     static async quick(name: string): Promise<NetDuel> {
         const client = new Client(SERVER_URL);
-        return NetDuel.ready(await client.joinOrCreate('duel', { name, identity: myIdentity() }), client);
+        return NetDuel.ready(await client.joinOrCreate('duel', NetDuel.options(name)), client);
     }
 
     static async host(name: string): Promise<NetDuel> {
         const client = new Client(SERVER_URL);
-        return NetDuel.ready(await client.create('duel', { name, identity: myIdentity(), private: true }), client);
+        return NetDuel.ready(await client.create('duel', NetDuel.options(name, { private: true })), client);
     }
 
     static async join(code: string, name: string): Promise<NetDuel> {
         const client = new Client(SERVER_URL);
-        return NetDuel.ready(await client.joinById(code.trim(), { name, identity: myIdentity() }), client);
+        return NetDuel.ready(await client.joinById(code.trim(), NetDuel.options(name)), client);
     }
 
     /** Public duels with one fighter waiting. */

@@ -1,4 +1,4 @@
-import { NetDuel, SERVER_URL, formatRecord, type DuelRecord } from '../net/NetDuel';
+import { NetDuel, SERVER_URL, checkSession, currentSession, formatRecord, register, signIn, signOut, type DuelRecord } from '../net/NetDuel';
 import { uiState } from './UIState';
 
 // Multiplayer: one-on-one duels on a server that runs the same rules and is the only judge.
@@ -36,6 +36,13 @@ const CSS = `
 @keyframes r-mp-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 #r-mp .err { color: #d79a85; }
 #r-mp .joinrow { display: flex; gap: 16px; align-items: center; }
+#r-mp .account { display: grid; gap: 6px; justify-items: end; }
+#r-mp .account .links { display: flex; gap: 18px; }
+#r-mp .account .links button, #r-mp .auth button.link { all: unset; cursor: pointer; font: 500 calc(11px * var(--ui-scale)) var(--font-sans); letter-spacing: .25em; text-transform: uppercase; color: var(--gold); }
+#r-mp .account .who { font: 400 calc(26px * var(--ui-scale)) var(--font-brush); }
+#r-mp .auth { display: grid; gap: 12px; justify-items: end; }
+#r-mp .auth input { min-width: 260px; font: 400 calc(18px * var(--ui-scale)) var(--font-serif); }
+#r-mp .tag-guest { font: 500 calc(10px * var(--ui-scale)) var(--font-sans); letter-spacing: .2em; text-transform: uppercase; opacity: .6; margin-left: 8px; }
 #r-mp .open { display: grid; gap: 6px; justify-items: end; }
 #r-mp .open button { all: unset; cursor: pointer; font: 400 calc(15px * var(--ui-scale)) var(--font-serif); color: var(--ink-dim, #cfc6b4); padding: 2px 0; }
 #r-mp .open button:hover, #r-mp .open button:focus-visible { color: var(--gold); }
@@ -73,10 +80,12 @@ export class MultiplayerScreen {
         input.value = (() => { try { return localStorage.getItem(NAME_KEY) ?? ''; } catch { return ''; } })() || 'Wanderer';
         input.addEventListener('input', () => { try { localStorage.setItem(NAME_KEY, input.value); } catch { /* private mode */ } });
         name.appendChild(input);
+        this.nameLabel = name;
+        this.account.className = 'account';
         this.status.className = 'status';
         this.menu.className = 'r-menu';
         this.open$.className = 'open';
-        side.append(name, this.status, this.menu, this.open$);
+        side.append(this.account, name, this.status, this.menu, this.open$);
         this.root.appendChild(side);
         document.body.appendChild(this.root);
         this.root.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); this.back(); } });
@@ -84,11 +93,75 @@ export class MultiplayerScreen {
     }
 
     private nameInput: HTMLInputElement;
+    private nameLabel!: HTMLLabelElement;
+    private account = document.createElement('div');
+
+    /** Signed in: the account's name and a way out. Signed out: guest, with sign in / create. */
+    private renderAccount(record?: DuelRecord | null): void {
+        const s = currentSession();
+        this.nameLabel.style.display = s ? 'none' : '';
+        this.account.replaceChildren();
+        const links = document.createElement('div');
+        links.className = 'links';
+        const link = (label: string, fn: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', fn); links.appendChild(b); };
+        if (s) {
+            this.account.insertAdjacentHTML('beforeend', `<span class="r-eyebrow">Signed in</span><span class="who">${escape(s.account.name)}</span>`);
+            if (record) this.account.insertAdjacentHTML('beforeend', `<span class="r-micro">record ${formatRecord(record)} · wins – losses, as the server judged them</span>`);
+            link('Sign out', () => { void signOut().then(() => { this.renderAccount(); this.showMain(); }); });
+        } else {
+            this.account.insertAdjacentHTML('beforeend', '<span class="r-micro">Playing as a guest. An account keeps your name and record on any machine.</span>');
+            link('Sign in', () => this.showAuth('in'));
+            link('Create account', () => this.showAuth('new'));
+        }
+        this.account.appendChild(links);
+    }
+
+    private showAuth(mode: 'in' | 'new'): void {
+        window.clearInterval(this.listTimer);
+        this.account.style.display = 'none';
+        this.nameLabel.style.display = 'none';
+        this.open$.replaceChildren();
+        const form = document.createElement('form');
+        form.className = 'auth';
+        form.innerHTML = `<span class="r-eyebrow">${mode === 'in' ? 'Sign in' : 'Create an account'}</span>`;
+        const user = document.createElement('input');
+        user.placeholder = 'name';
+        user.autocomplete = 'username';
+        user.maxLength = 24;
+        user.value = mode === 'new' ? this.nameInput.value.trim() : '';
+        const pass = document.createElement('input');
+        pass.type = 'password';
+        pass.placeholder = mode === 'in' ? 'password' : 'password (8 or more)';
+        pass.autocomplete = mode === 'in' ? 'current-password' : 'new-password';
+        const err = document.createElement('span');
+        err.className = 'r-micro err';
+        form.append(user, pass, err);
+        const submit = async () => {
+            err.textContent = '';
+            try {
+                const r = mode === 'in' ? await signIn(user.value, pass.value) : await register(user.value, pass.value);
+                pass.value = '';
+                rememberRecord(r.record ?? undefined);
+                this.renderAccount(r.record);
+                this.showMain();
+            } catch (e) {
+                const msg = String((e as Error)?.message ?? e);
+                err.textContent = /fetch|network|Failed/i.test(msg) ? `No server answers at ${SERVER_URL}.` : msg;
+            }
+        };
+        form.addEventListener('submit', e => { e.preventDefault(); void submit(); });
+        this.status.replaceChildren(form);
+        this.items([[mode === 'in' ? 'Sign in' : 'Create account', () => void submit()], ['Back', () => this.showMain()]]);
+        (mode === 'in' || !user.value ? user : pass).focus();
+    }
 
     get isOpen(): boolean { return this.root.classList.contains('is-open'); }
 
     open(): void {
+        this.renderAccount();
         this.showMain();
+        // Confirm the stored session with the server (and fetch its record); quietly drop it if expired.
+        void checkSession().then(r => { if (r) { rememberRecord(r.record ?? undefined); this.renderAccount(r.record); } else this.renderAccount(); }).catch(() => this.renderAccount());
         this.root.classList.add('is-open');
         uiState.open('multiplayer');
     }
@@ -123,7 +196,9 @@ export class MultiplayerScreen {
 
     private showMain(): void {
         window.clearInterval(this.timer);
-        const rec = lastRecord();
+        this.account.style.display = '';
+        this.nameLabel.style.display = currentSession() ? 'none' : '';
+        const rec = currentSession() ? null : lastRecord();
         this.say(rec ? `<span class="r-eyebrow">Your record in the ring</span><span class="big">${formatRecord(rec)}</span><span class="r-micro">wins – losses, as the server judged them</span>` : '');
         void this.listOpen();
         window.clearInterval(this.listTimer);
@@ -151,14 +226,14 @@ export class MultiplayerScreen {
         for (const d of open.slice(0, 6)) {
             const b = document.createElement('button');
             b.type = 'button';
-            b.innerHTML = `${escape(d.host)}<span class="rec">${formatRecord(d.record)}</span>`;
+            b.innerHTML = `${escape(d.host)}${d.verified ? '' : '<span class="tag-guest">guest</span>'}<span class="rec">${formatRecord(d.record)}</span>`;
             b.addEventListener('click', () => this.connect(() => NetDuel.join(d.code, this.name())));
             this.open$.appendChild(b);
         }
     }
 
     private name(): string {
-        return this.nameInput.value.trim() || 'Wanderer';
+        return currentSession()?.account.name ?? (this.nameInput.value.trim() || 'Wanderer');
     }
 
     private showJoin(): void {
@@ -200,7 +275,7 @@ export class MultiplayerScreen {
             const code = net.code;
             const where = 'The ring in the forge courtyard';
             this.say(foe
-                ? `<span class="r-eyebrow">Matched</span><span class="big">${escape(net.names[foe])}</span><span class="r-micro">${net.records[foe] ? `record ${formatRecord(net.records[foe])} · ` : ''}${where} · server ${net.pingMs} ms away</span>`
+                ? `<span class="r-eyebrow">Matched</span><span class="big">${escape(net.names[foe])}${net.verified[foe] ? '' : '<span class="tag-guest">guest</span>'}</span><span class="r-micro">${net.records[foe] ? `record ${formatRecord(net.records[foe])} · ` : ''}${where} · server ${net.pingMs} ms away</span>`
                 : `<span class="big dots">Searching for an opponent</span><span class="r-micro">Share this code to duel a friend</span><span class="code">${escape(code)}</span><span class="r-micro">server ${net.pingMs} ms away</span>`);
         };
         render();

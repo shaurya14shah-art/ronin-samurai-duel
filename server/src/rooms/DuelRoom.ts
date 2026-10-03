@@ -1,5 +1,6 @@
 import { Room, Client } from '@colyseus/core';
 import { Records, identity } from '../records.js';
+import { Accounts, type Account } from '../accounts.js';
 import { Duel, DT, InputBuffer, type DuelEvent, type DuelistInput, type NetSnapshot } from '../../../shared/src/combat/index.js';
 
 // A 1v1 duel, authoritative on the server. The shared deterministic sim runs here at 60 Hz;
@@ -12,12 +13,16 @@ import { Duel, DT, InputBuffer, type DuelEvent, type DuelistInput, type NetSnaps
 //   server → client  'welcome' { you, names, records }   'snap' NetSnapshot
 //                    'result' { winner, loser, round, records }   'left' { id }   'joined' { id, name, record }
 //
-// Join options: { name, identity?, private? }. `identity` is the client's own random UUID; the
-// server keeps win/loss records for it (see records.ts) and never shares it.
+// Join options: { name, token?, identity?, private? }. With a session `token` the fighter plays
+// as that account: its name, its record. Without one, a guest: the name they typed (never an
+// account's), and a record kept against `identity`, the browser's own random UUID, which the
+// server never shares. A token that is not valid refuses the join rather than playing as a guest.
 
 /** Records survive restarts in data/records.json under the server's working directory (RONIN_RECORDS overrides; "" disables). */
 export const records = new Records(process.env.RONIN_RECORDS ?? 'data/records.json');
-setInterval(() => records.flush(), 5000).unref();
+/** Player accounts (data/accounts.json; RONIN_ACCOUNTS overrides, "" keeps them in memory). */
+export const accounts = new Accounts(process.env.RONIN_ACCOUNTS ?? 'data/accounts.json');
+setInterval(() => { records.flush(); accounts.flush(); }, 5000).unref();
 
 const SPAWNS = [{ x: 0, z: -16.5, facing: Math.PI }, { x: 0, z: -23.5, facing: 0 }];
 const ROUND_PAUSE = 4;
@@ -56,21 +61,34 @@ export class DuelRoom extends Room {
   /** What the open-duel list shows: who is waiting, and their record. */
   private updateListing(): void {
     const [id] = Object.keys(this.names);
-    void this.setMetadata({ host: id ? this.names[id] : '', record: id ? records.get(this.identities[id]) : null });
+    void this.setMetadata({ host: id ? this.names[id] : '', record: id ? records.get(this.identities[id]) : null, verified: id ? this.verified[id] : false });
   }
 
-  onJoin(client: Client, options: { name?: unknown; identity?: unknown } = {}) {
+  onAuth(_client: Client, options: { token?: unknown } = {}): Account | true {
+    if (options.token === undefined) return true;
+    const account = accounts.verify(options.token);
+    if (!account) throw new Error('Your session has expired. Sign in again.');
+    return account;
+  }
+
+  /** Fighter id → whether the name belongs to a signed-in account. */
+  private verified: Record<string, boolean> = {};
+
+  onJoin(client: Client, options: { name?: unknown; identity?: unknown } = {}, auth?: Account | true) {
     const taken = new Set(this.slotOf.values());
     const id = ['p0', 'p1'].find(x => !taken.has(x))!;
     const spawn = SPAWNS[id === 'p0' ? 0 : 1];
-    const name = typeof options.name === 'string' ? options.name.replace(/[^\p{L}\p{N} '\-]/gu, '').slice(0, 24) || 'Wanderer' : 'Wanderer';
+    const account = auth && auth !== true ? auth : null;
+    let name = account ? account.name : typeof options.name === 'string' ? options.name.replace(/[^\p{L}\p{N} '\-]/gu, '').trim().slice(0, 24) || 'Wanderer' : 'Wanderer';
+    if (!account && accounts.nameTaken(name)) name = `${name.slice(0, 16)} (guest)`;
     this.slotOf.set(client.sessionId, id);
     this.names[id] = name;
-    this.identities[id] = identity(options.identity);
+    this.verified[id] = !!account;
+    this.identities[id] = account ? `acct:${account.id}` : identity(options.identity);
     if (!this.duel.get(id)) this.duel.add(id, { x: spawn.x, z: spawn.z }, spawn.facing, { drawn: false });
     this.inputs.set(id, new InputBuffer(spawn.facing));
-    client.send('welcome', { you: id, names: this.names, records: this.recordsView() });
-    this.broadcast('joined', { id, name, record: records.get(this.identities[id]) }, { except: client });
+    client.send('welcome', { you: id, names: this.names, records: this.recordsView(), verified: this.verified });
+    this.broadcast('joined', { id, name, record: records.get(this.identities[id]), verified: !!account }, { except: client });
     if (this.clients.length === 2) this.lock();
     this.updateListing();
   }
@@ -90,6 +108,7 @@ export class DuelRoom extends Room {
     this.duel.remove(id);
     delete this.names[id];
     delete this.identities[id];
+    delete this.verified[id];
     this.broadcast('left', { id });
     this.unlock();
     this.updateListing();

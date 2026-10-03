@@ -108,5 +108,30 @@ assert.deepEqual(result.records[sb.you], { wins: 0, losses: 1 }, 'the loser is r
 
 await a.leave();
 await b.leave();
-console.log(`ok · listed, ${cut} cut, ${dealt} vitality, cheat ignored, clients agree, reconnected, result recorded`);
+
+// Accounts: register, sign in, play as the account (its name, not the one sent), record under it.
+const post = (path, body, token) => fetch(`${http}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...(await r.json()) }));
+const tag = Math.random().toString(36).slice(2, 7);
+const ra = await post('/auth/register', { name: `Kensei ${tag}`, password: 'a long passphrase' });
+assert.equal(ra.status, 200, ra.error);
+assert.equal((await post('/auth/register', { name: `kensei ${tag}`, password: 'another one!' })).status, 409, 'names are unique');
+assert.equal((await post('/auth/login', { name: `Kensei ${tag}`, password: 'wrong guess!' })).status, 401);
+const la = await post('/auth/login', { name: `Kensei ${tag}`, password: 'a long passphrase' });
+assert.ok(la.token, 'signed in');
+const who = await fetch(`${http}/auth/me`, { headers: { Authorization: `Bearer ${la.token}` } }).then(r => r.json());
+assert.equal(who.account.name, `Kensei ${tag}`);
+await assert.rejects(new Client(url).create('duel', { name: 'x', token: 'forged-token', private: true }), 'a bad token is refused, not played as a guest');
+const c = await new Client(url).create('duel', { name: 'Someone Else', token: la.token, private: true });
+const sc = track(c);
+const d = await new Client(url).joinById(c.roomId, { name: `Kensei ${tag}` });
+const sd = track(d);
+await wait(400);
+assert.equal(sc.snap.names[sc.you], `Kensei ${tag}`, 'the account name is used, not the one sent');
+assert.equal(sd.snap.names[sd.you], `Kensei ${tag} (guest)`, 'a guest cannot pass as an account');
+await c.leave();
+await d.leave();
+await post('/auth/logout', {}, la.token);
+assert.equal((await fetch(`${http}/auth/me`, { headers: { Authorization: `Bearer ${la.token}` } })).status, 401, 'signed out');
+
+console.log(`ok · accounts · listed, ${cut} cut, ${dealt} vitality, cheat ignored, clients agree, reconnected, result recorded`);
 process.exit(0);
