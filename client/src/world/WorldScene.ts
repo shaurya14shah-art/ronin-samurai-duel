@@ -16,7 +16,8 @@ import { Atmosphere } from './Atmosphere';
 import { InventorySystem } from '../inventory/InventorySystem';
 import { SkillTreeSystem } from '../player/SkillTreeSystem';
 import { SwordSchoolSystem, SwordSchool } from '../progression/SwordSchools';
-import { mountForge } from '../forge/ReactForgeApp';
+import { ForgeSession } from '../forge/ForgeSession';
+import { Smithy } from './Smithy';
 import { uiState } from '../ui/UIState';
 import { settings } from '../ui/Settings';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -83,6 +84,8 @@ export class WorldScene {
     private mountains?: MountainRange;
     private ground?: THREE.MeshStandardMaterial;
     private sky?: Sky;
+    private smithy = new Smithy();
+    private forgeSession?: ForgeSession;
     private rocks?: THREE.Object3D[];
     private terrain = new Terrain(20260917);
     private terrainChunks = new Map<string, Chunk>();
@@ -311,33 +314,17 @@ export class WorldScene {
 
     private openForge(): void {
         if (!this.isInitialized || this.forgeOpen || this.outcome || this.playerStats.currentHp <= 0) return;
-        const input = InputSystem.getInstance();
-        if (!this.isNearForge()) return;
-        let root = document.getElementById('react-forge-root');
-        if (!root) {
-            root = document.createElement('div');
-            root.id = 'react-forge-root';
-            root.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;pointer-events:none;';
-            document.body.appendChild(root);
-        }
+        if (!this.isNearForge() || !this.forgeSession) return;
         this.forgeOpen = true;
         this.pointerTarget = document.pointerLockElement as HTMLElement | null;
         this.director.setIntentEnabled(false);
         this.director.sword.weapon.mesh.visible = false;
-        input.exitPointerLock();
-        this.notify('At the forge · the world is paused. Finish your blade or cancel to return.');
-        mountForge(root, forgedWeapon => {
-            const weapon = this.inventorySystem.addForgedWeapon(forgedWeapon);
-            this.inventorySystem.equipWeapon(this.inventorySystem.getWeapons().length - 1);
-            const geo = weapon.geometry;
-            const stats = weapon.stats;
-            const details = geo ? `Sori: ${geo.curvature}cm · Cut: ${stats.damage} · Speed: ${stats.speed.toFixed(2)}x` : `Cut: ${stats.damage}`;
-            window.dispatchEvent(new CustomEvent('combat-feedback', {
-                detail: { text: `⚔️ ${weapon.name.toUpperCase()} EQUIPPED · ${details}`, kind: 'forge' }
-            }));
-            this.notify(`Equipped ${weapon.name}: ${details}`);
-            this.closeForge();
-        }, () => this.closeForge());
+        this.forgeSession.open();
+        InputSystem.getInstance().exitPointerLock();
+    }
+
+    public leaveForge(): void {
+        this.forgeSession?.close();
     }
 
     private closeForge(): void {
@@ -389,6 +376,14 @@ export class WorldScene {
         }
         for (const x of [-5, 5]) this.director.addDummy(x, -5);
         try { this.rocks = await loadRocks(); } catch (e) { console.warn('rocks unavailable', e); }
+        await this.smithy.load();
+        this.scene.add(this.smithy.root);
+        this.interactableForge.getMesh().visible = false;
+        this.forgeSession = new ForgeSession(this.scene, this.camera, this.smithy, forged => {
+            const weapon = this.inventorySystem.addForgedWeapon(forged);
+            this.inventorySystem.equipWeapon(this.inventorySystem.getWeapons().indexOf(weapon));
+            this.saveJourney();
+        }, () => this.closeForge());
         if (this.rocks) this.replaceRingStones(this.rocks);
         this.updateTerrain(true);
         this.director.setWorldTime(this.totalWorldTime);
@@ -475,14 +470,10 @@ export class WorldScene {
             slope.rotation.z = side * -0.24;
         }
         beam(wood, 0, 4.48, 0, 0.28, 0.22, 7);
-        beam(wood, -2.8, 0.7, 0, 1, 0.16, 2.8);
-        for (const z of [-1, 1]) beam(wood, -2.8, 0.35, z, 0.22, 0.7, 0.22);
+        // The hearth's raised stone base; Smithy lays the coals, fire and tools.
         beam(stone, 2.5, 0.3, -1.4, 1.2, 0.6, 1.2);
         const embers = new THREE.MeshStandardMaterial({ color: 0x9a3920, emissive: 0xe85c20, emissiveIntensity: 1.4 });
-        beam(embers, 2.5, 0.62, -1.4, 0.85, 0.05, 0.85).castShadow = false;
-        const forgeLight = new THREE.PointLight(0xffae65, 8, 7, 2);
-        forgeLight.position.set(2.5, 1.3, -1.4);
-        this.scene.add(forgeLight, new THREE.HemisphereLight(0xffd5a1, 0x725038, 2.2));
+        this.scene.add(new THREE.HemisphereLight(0xffd5a1, 0x725038, 2.2));
 
         const lanternPositions = [-8, -3, 5];
         for (const z of lanternPositions) {
@@ -655,6 +646,14 @@ export class WorldScene {
             return;
         }
         const input = InputSystem.getInstance();
+        if (this.forgeOpen && Number.isFinite(dt) && dt > 0) {
+            // At the anvil the world goes on (light, wind, fire); the player's body does not.
+            this.forgeSession?.update(Math.min(dt, 0.05));
+            if (this.atmosphere) this.atmosphere.update(dt, this.camera.position);
+            this.updateLighting(dt);
+            this.updateNature(dt, this.camera.position);
+            return;
+        }
         if (this.forgeOpen || this.outcome || !Number.isFinite(dt) || dt <= 0) {
             this.soundscape.setMuted(true);
             return;

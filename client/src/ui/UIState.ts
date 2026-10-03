@@ -4,13 +4,13 @@
 // frame by the world. The highest-priority state wins and is written to <body data-ui=…>, so
 // every component styles itself from one attribute instead of fighting over visibility:
 //
-//   title > death > settings > character > pause > cinematic > duel > combat > explore
+//   title > death > settings > character > pause > forge > cinematic > duel > combat > explore
 
-export type Overlay = 'title' | 'death' | 'settings' | 'character' | 'pause';
+export type Overlay = 'title' | 'death' | 'settings' | 'character' | 'pause' | 'forge';
 export type Gameplay = 'explore' | 'combat' | 'duel';
 export type UIStateName = Overlay | 'cinematic' | Gameplay;
 
-const OVERLAY_PRIORITY: Overlay[] = ['title', 'death', 'settings', 'character', 'pause'];
+const OVERLAY_PRIORITY: Overlay[] = ['title', 'death', 'settings', 'character', 'pause', 'forge'];
 
 type Listener = (state: UIStateName, previous: UIStateName) => void;
 

@@ -32,7 +32,7 @@ const ICON = {
 const CSS = `
 #r-hud { z-index: 20; transition: opacity var(--slow) var(--ease); }
 body[data-ui="title"] #r-hud, body[data-ui="pause"] #r-hud, body[data-ui="character"] #r-hud,
-body[data-ui="settings"] #r-hud, body[data-ui="death"] #r-hud { opacity: 0; }
+body[data-ui="settings"] #r-hud, body[data-ui="death"] #r-hud, body[data-ui="forge"] #r-hud { opacity: 0; }
 
 .hud-vitals { position: absolute; left: calc(40px * var(--ui-scale)); bottom: calc(36px * var(--ui-scale)); display: grid; gap: calc(9px * var(--ui-scale)); transition: opacity var(--slow) var(--ease); opacity: .5; }
 body[data-ui="combat"] .hud-vitals, body[data-ui="duel"] .hud-vitals, .hud-vitals.is-low { opacity: .95; }

@@ -127,6 +127,10 @@ class Game {
     }
 
     private onKey(e: KeyboardEvent): void {
+        if (uiState.has('forge')) {
+            if (e.code === 'Escape') this.world.leaveForge();
+            return;
+        }
         if (e.code === 'Escape') {
             if (this.character.isOpen || this.settingsScreen.isOpen) { this.closeSub(); return; }
             if (this.pause.isOpen) { this.resume(); return; }
@@ -197,7 +201,9 @@ class Game {
         const dt = Math.min(this.clock.getDelta(), 0.05);
         this.input.update(dt);
         this.world.handleInput(this.input);
-        this.world.update(uiState.blocking && !uiState.has('title') ? 0 : dt);
+        // Menus freeze the world; the title and the forge keep it alive behind them.
+        const frozen = uiState.blocking && !uiState.has('title') && !uiState.has('forge');
+        this.world.update(frozen ? 0 : dt);
         this.character.update(dt);
         if (this.portrait && this.playing) this.portrait.update(this.world.getDirector().player, dt);
         this.input.postUpdate();
