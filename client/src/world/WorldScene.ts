@@ -12,7 +12,7 @@ import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
 import { Terrain } from './Terrain';
 import { Structures } from './Structures';
-import { Atmosphere } from './Atmosphere';
+import { Atmosphere, type Weather } from './Atmosphere';
 import { InventorySystem } from '../inventory/InventorySystem';
 import { SkillTreeSystem } from '../player/SkillTreeSystem';
 import { SwordSchoolSystem, SwordSchool } from '../progression/SwordSchools';
@@ -39,7 +39,7 @@ const LANDMARKS: { id: RivalId; name: string; rivalName: string; title: string; 
 type Chunk = { root: THREE.Group; colliders: { x: number; z: number; radius: number }[] };
 type Outcome = 'death';
 /** Late afternoon: long warm light for the title screen. */
-const TITLE_HOUR = 0.64;
+const TITLE_HOUR = 0.742;
 /** Exposure for the tone-mapped pipeline (OutputPass applies ACES). */
 const EXPOSURE = 0.7;
 
@@ -57,6 +57,7 @@ export class WorldScene {
     private titleFigure?: Swordsman;
     private titleTime = 0;
     private heldTime: number | null = null;
+    private heldWeather: Weather | null = null;
     private titleAssets?: Awaited<ReturnType<typeof loadSwordsmanAssets>>;
     private lastPlace = '';
     private inventorySystem: InventorySystem;
@@ -420,10 +421,10 @@ export class WorldScene {
         this.sky = new Sky();
         this.sky.scale.setScalar(800);
         const u = this.sky.material.uniforms;
-        u.turbidity.value = 9;
-        u.rayleigh.value = 2.4;
-        u.mieCoefficient.value = 0.005;
-        u.mieDirectionalG.value = 0.86;
+        u.turbidity.value = 10;
+        u.rayleigh.value = 1.2;
+        u.mieCoefficient.value = 0.007;
+        u.mieDirectionalG.value = 0.88;
         this.sky.renderOrder = -40;
         this.scene.add(this.sky);
     }
@@ -747,8 +748,14 @@ export class WorldScene {
         this.titleTime += dt;
         // The title always stands in late golden light; the journey's own clock is kept aside.
         if (this.atmosphere && this.atmosphere.getTimeOfDay() !== TITLE_HOUR) {
-            if (this.heldTime === null) this.heldTime = this.atmosphere.getTimeOfDay();
+            if (this.heldTime === null) {
+                this.heldTime = this.atmosphere.getTimeOfDay();
+                this.heldWeather = this.atmosphere.getWeather() as Weather;
+            }
             this.atmosphere.setTimeOfDay(TITLE_HOUR);
+            // Clear golden air with long views, whatever the road's weather.
+            this.atmosphere.pinWeather('clear');
+            this.atmosphere.fogScale = 0.45;
         }
         const spot = new THREE.Vector3(-18, 0, 24);
         spot.y = this.terrain.sampleHeight(spot.x, spot.z);
@@ -782,7 +789,12 @@ export class WorldScene {
     /** Leave the title: hand the camera back to the walker. */
     public beginPlay(): void {
         this.titleMode = false;
-        if (this.atmosphere && this.heldTime !== null) this.atmosphere.setTimeOfDay(this.heldTime);
+        if (this.atmosphere && this.heldTime !== null) {
+            this.atmosphere.setTimeOfDay(this.heldTime);
+            this.atmosphere.pinWeather(null);
+            if (this.heldWeather) this.atmosphere.setWeather(this.heldWeather, 0);
+            this.atmosphere.fogScale = 1;
+        }
         this.heldTime = null;
         if (this.titleFigure) this.titleFigure.visible = false;
         this.firstPersonController = this.createPlayerController();

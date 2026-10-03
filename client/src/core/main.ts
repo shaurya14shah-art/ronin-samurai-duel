@@ -58,7 +58,7 @@ class Game {
             vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
             fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec3 c = texture2D(tDiffuse, vUv).rgb; c = clamp(c, 0.0, 24.0); if (c != c) c = vec3(0.0); gl_FragColor = vec4(c, 1.0); }',
         }));
-        this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.28, 0.5, 0.85));
+        this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.22, 0.6, 2.2));
         this.grade = new ShaderPass(MangaGradeShader);
         this.composer.addPass(this.grade);
         this.composer.addPass(new OutputPass());
@@ -214,7 +214,7 @@ class Game {
         u.uFlash.value = this.flash;
         const hp = this.world.getPlayerHpRatio();
         u.uDamage.value = Math.max(0, (1 - hp) * 0.4);
-        u.uSat.value = 0.86 - (1 - hp) * 0.2;
+        u.uSat.value = 0.97 - (1 - hp) * 0.25;
         try { this.composer.render(); } catch { this.renderer.render(this.scene, this.camera); }
     }
 }

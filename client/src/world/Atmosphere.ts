@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Terrain } from './Terrain';
 
-type Weather = 'clear' | 'fog' | 'rain' | 'wind';
+export type Weather = 'clear' | 'fog' | 'rain' | 'wind';
 type WeatherWeights = Record<Weather, number>;
 type LightState = { color: THREE.Color; intensity: number; position: THREE.Vector3 };
 type Walker = { position: THREE.Vector3; heading: number; route: number[]; target: number; pause: number; speed: number };
@@ -44,6 +44,15 @@ export class Atmosphere {
     private elapsed = 0;
     private weatherTimer = 0;
     private weatherIndex = 0;
+    /** Pinned weather (title screen, photo mode): no cycling while set. */
+    private pinned: Weather | null = null;
+    /** Multiplier on fog density, for presentation moments that want long views. */
+    public fogScale = 1;
+
+    public pinWeather(w: Weather | null, transitionSec = 0): void {
+        this.pinned = w;
+        if (w) this.setWeather(w, transitionSec);
+    }
     private starOpacity = 0;
     private disposed = false;
 
@@ -217,7 +226,7 @@ export class Atmosphere {
         this.moonState.intensity = night * Math.max(0, -height) * 0.22 * (1 - cloud);
         this.fogState.color.setHex(0x1b2436).lerp(new THREE.Color(0x9db4c4), day).lerp(warm, horizon * 0.32);
         this.fogState.color.lerp(new THREE.Color(0x8d999f), (this.weights.fog * 0.35 + this.weights.rain * 0.25) * (0.2 + day * 0.8));
-        this.fogState.density = (0.006 + night * 0.004 + horizon * 0.004) * (1 + this.weights.fog * 1.8 + this.weights.rain * 1.2);
+        this.fogState.density = (0.006 + night * 0.004 + horizon * 0.004) * (1 + this.weights.fog * 1.8 + this.weights.rain * 1.2) * this.fogScale;
         this.fogState.background.copy(this.fogState.color);
         this.starOpacity = night * (1 - 0.85 * this.weights.fog - 0.9 * this.weights.rain);
         this.starMaterial.opacity = this.starOpacity;
@@ -287,7 +296,7 @@ export class Atmosphere {
     public update(dt: number, playerPos: THREE.Vector3): void {
         if (this.disposed || !Number.isFinite(dt) || dt < 0) return;
         this.elapsed += dt;
-        this.weatherTimer += dt;
+        if (this.pinned === null) this.weatherTimer += dt;
         if (this.weatherTimer >= 180) {
             this.weatherTimer %= 180;
             this.weatherIndex++;
