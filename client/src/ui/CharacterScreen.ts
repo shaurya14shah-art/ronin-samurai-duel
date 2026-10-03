@@ -2,6 +2,7 @@ import { STANCES, ATTACKS, COST, type Duelist, type Stance } from '@ronin/combat
 import type { Weapon } from '../forge/RecipeManager';
 import { CharacterPortrait } from './CharacterPortrait';
 import { uiState } from './UIState';
+import type { JournalEntry } from '../world/Journal';
 
 // Character screen: the figure on the left (drag to turn it), what you carry and know on the
 // right. Every value shown comes from the live game: the inventory, the sim's stance and
@@ -13,7 +14,10 @@ export interface CharacterSource {
     activeWeapon(): number;
     equip(index: number): void;
     rivals(): { name: string; title: string; place: string; record: { encounters: number; wins: number; falls: number }; dormant: boolean }[];
+    journal(): JournalEntry[];
 }
+
+const KIND_LABEL: Record<JournalEntry['kind'], string> = { place: 'Place', rival: 'Met', duel: 'Duel', fall: 'Fell', forge: 'Forge', online: 'Online' };
 
 const STANCE_TEXT: Record<Stance, [string, string]> = {
     middle: ['Chūdan', 'The centre line. Quick thrusts, a wider parry window, no weakness to exploit.'],
@@ -62,7 +66,7 @@ export class CharacterScreen {
     private page = h('div', 'page');
     private nav = h('nav');
     private portrait: CharacterPortrait | null = null;
-    private tab: 'gear' | 'stances' | 'techniques' | 'rivals' = 'gear';
+    private tab: 'gear' | 'stances' | 'techniques' | 'rivals' | 'journal' = 'gear';
     onClose: () => void = () => {};
 
     constructor(private source: CharacterSource) {
@@ -73,7 +77,7 @@ export class CharacterScreen {
         const caption = h('div', 'caption');
         caption.append(h('div', 'r-eyebrow', 'Wandering swordsman'), h('div', 'name', 'The Rōnin'));
         this.stage.appendChild(caption);
-        for (const [id, label] of [['gear', 'Gear'], ['stances', 'Stances'], ['techniques', 'Techniques'], ['rivals', 'Rivals']] as const) {
+        for (const [id, label] of [['gear', 'Gear'], ['stances', 'Stances'], ['techniques', 'Techniques'], ['rivals', 'Rivals'], ['journal', 'Journal']] as const) {
             const b = h('button', '', label);
             b.type = 'button';
             b.setAttribute('role', 'tab');
@@ -202,5 +206,22 @@ export class CharacterScreen {
                 : 'You have not yet crossed blades.'));
             return item;
         });
+    }
+
+    private journal(): HTMLElement[] {
+        const entries = this.source.journal();
+        if (!entries.length) return [h('p', 'r-body note', 'Nothing written yet. The journal fills as things happen: places reached, swordsmen met, duels, blades forged.')];
+        const out: HTMLElement[] = [];
+        let day = '';
+        for (const e of entries) {
+            const d = new Date(e.t);
+            const label = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+            if (label !== day) { day = label; out.push(h('div', 'r-eyebrow note', label)); }
+            const item = h('div', 'item');
+            item.append(h('p', 'r-body', e.text), h('span', 'tag', `${KIND_LABEL[e.kind]} · ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`));
+            item.querySelector('.r-body')!.setAttribute('style', 'grid-column: 1; margin: 0;');
+            out.push(item);
+        }
+        return out;
     }
 }

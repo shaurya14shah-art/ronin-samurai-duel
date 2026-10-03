@@ -12,6 +12,7 @@ import { LANDMARKS } from './Landmarks';
 import { ROUTES } from './Structures';
 import type { MapSource } from '../ui/MapScreen';
 import { formatRecord, type NetDuel } from '../net/NetDuel';
+import { Journal } from './Journal';
 import { rememberRecord } from '../ui/MultiplayerScreen';
 import { loadSwordsmanAssets } from '../characters/Swordsman';
 import type { PersonalityName } from '@ronin/combat';
@@ -52,6 +53,8 @@ export class WorldScene {
     private hud!: Hud;
     /** Set by the UI layer: the player fell (name of the rival who stood, if any). */
     public onDeath?: (rival: string | null) => void;
+    /** What happened on the road, written as it happens. */
+    public readonly journal = new Journal();
     /** While on the title screen the world runs but nobody plays it. */
     public titleMode = true;
     private titleFigure?: Swordsman;
@@ -121,10 +124,13 @@ export class WorldScene {
             // Aftermath: silence first, then a quiet line. No banner, no numbers.
             uiState.cinematic(4.5);
             window.setTimeout(() => this.hud.showReveal('Duel complete', `${name} does not rise.`, '', 3.2), 1500);
+            this.journal.add('duel', `${name} did not rise. You walked on.`);
         };
         this.director.onEngage = (name, title) => {
             uiState.cinematic(3.2);
             this.hud.showReveal(name, title, 'A swordsman waits', 3);
+            const site = LANDMARKS.find(l => l.rivalName === name);
+            this.journal.add('rival', `${name}, ${title.toLowerCase()}, stood in the road${site ? ` at ${site.name}` : ''}.`);
         };
         input.on('pointerlockchange', locked => {
             if (locked && (this.forgeOpen || this.outcome)) {
@@ -374,6 +380,7 @@ export class WorldScene {
             rememberRecord(net.records[net.you]);
             const youWon = r.winner === net.you;
             const other = net.names[net.opponentId ?? ''] ?? 'your opponent';
+            this.journal.add('online', `${youWon ? 'Won' : 'Lost'} round ${r.round} of an online duel against ${other}.`);
             uiState.cinematic(4);
             window.setTimeout(() => this.hud.showReveal(youWon ? 'Duel complete' : 'You fall', youWon ? `${other} does not rise.` : `${other} stands. The next round begins.`, `Round ${r.round}`, 3), 1200);
         };
@@ -451,6 +458,7 @@ export class WorldScene {
         this.interactableForge.getMesh().visible = false;
         this.forgeSession = new ForgeSession(this.scene, this.camera, this.smithy, forged => {
             const weapon = this.inventorySystem.addForgedWeapon(forged);
+            this.journal.add('forge', `Forged a blade at the courtyard: ${weapon.name}.`);
             this.inventorySystem.equipWeapon(this.inventorySystem.getWeapons().indexOf(weapon));
             this.saveJourney();
         }, () => this.closeForge());
@@ -646,7 +654,10 @@ export class WorldScene {
         this.director.sword.weapon.mesh.visible = false;
         InputSystem.getInstance().exitPointerLock();
         const rival = this.director.nearestRival();
-        this.onDeath?.(rival && rival.engaged ? rival.name : null);
+        const by = rival && rival.engaged ? rival.name : null;
+        const site = by ? LANDMARKS.find(l => l.rivalName === by) : undefined;
+        this.journal.add('fall', by ? `You fell to ${by}${site ? ` at ${site.name}` : ''}, and woke at the forge.` : 'You fell, and woke at the forge.');
+        this.onDeath?.(by);
     }
 
     /** Rise again at the forge: fresh body, rivals back at their ground. */
@@ -822,6 +833,7 @@ export class WorldScene {
         for (const l of LANDMARKS) {
             if (!this.discovered.has(l.id) && Math.hypot(p.x - l.x, p.z - l.z) < 30) {
                 this.discovered.add(l.id);
+                this.journal.add('place', `Came to ${l.name}. ${l.description}`);
                 try { localStorage.setItem('ronin.discovered.v1', JSON.stringify([...this.discovered])); } catch { /* private mode */ }
             }
         }
@@ -971,6 +983,10 @@ export class WorldScene {
         this.playerStats.currentStamina = this.playerStats.maxStamina;
         this.playerStats.currentComposure = this.playerStats.maxComposure;
         try { localStorage.removeItem(JOURNEY_KEY); } catch {}
+        // A new road: nothing yet discovered or written.
+        this.discovered.clear();
+        try { localStorage.removeItem('ronin.discovered.v1'); } catch {}
+        this.journal.clear();
         this.restoring = false;
         storeJourney(this.journey);
     }

@@ -121,6 +121,7 @@ class Game {
             activeWeapon: () => this.world.getInventory().getActiveIndex(),
             equip: i => this.world.getInventory().equipWeapon(i),
             rivals: () => director().rivalRecords(),
+            journal: () => this.world.journal.entries(),
         });
         this.character.onClose = () => this.closeSub();
         this.settingsScreen = new SettingsScreen();

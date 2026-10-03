@@ -61,18 +61,25 @@ export function groundMaterial(): THREE.MeshStandardMaterial {
         color: 0xb9b49a,
         roughness: 1,
     });
-    // Matte: soil and turf do not mirror the low sun. (A normal map here rendered the terrain
-    // black on the chunked geometry; the colour detail carries the look without it.)
+    // Matte: soil and turf do not mirror the low sun. Relief comes from the grass and soil normal
+    // maps, applied in world space with the same world UVs as the colour (the built-in normal-map
+    // path would use each chunk's own 0–1 UVs and screen derivatives, which is what failed before).
     const dirt = tex('/textures/dirt/color.jpg', true);
+    const grassN = tex('/textures/grass/normal.jpg'), dirtN = tex('/textures/dirt/normal.jpg');
     m.onBeforeCompile = shader => {
         shader.uniforms.uDirt = { value: dirt };
+        shader.uniforms.uGrassN = { value: grassN };
+        shader.uniforms.uDirtN = { value: dirtN };
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
-            .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nvarying vec3 vWorldN;')
+            .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);');
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', `#include <common>
 uniform sampler2D uDirt;
+uniform sampler2D uGrassN;
+uniform sampler2D uDirtN;
 varying vec3 vWorld;
+varying vec3 vWorldN;
 float gh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
   return mix(mix(gh(i), gh(i+vec2(1,0)), u.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), u.x), u.y); }`)
@@ -84,7 +91,17 @@ vec4 dirtCol = texture2D(uDirt, wuv * 0.8);
 float n = gn(vWorld.xz * 0.045) * 0.65 + gn(vWorld.xz * 0.19) * 0.35;
 float bare = smoothstep(0.58, 0.74, n);
 vec3 grassCol = mix(g.rgb, g2.rgb, 0.45) * mix(vec3(0.92, 0.95, 0.82), vec3(1.08, 1.0, 0.86), gn(vWorld.xz * 0.02));
-diffuseColor.rgb *= mix(grassCol, dirtCol.rgb * 0.9, bare);`);
+diffuseColor.rgb *= mix(grassCol, dirtCol.rgb * 0.9, bare);`)
+            .replace('#include <normal_fragment_maps>', `
+{
+  vec3 tn = mix(texture2D(uGrassN, wuv).xyz, texture2D(uDirtN, wuv * 0.8).xyz, bare) * 2.0 - 1.0;
+  tn.xy *= 0.7;
+  vec3 Nw = normalize(vWorldN);
+  vec3 Tw = normalize(vec3(1.0, 0.0, 0.0) - Nw * Nw.x);
+  vec3 Bw = cross(Tw, Nw);
+  vec3 nW = normalize(Tw * tn.x + Bw * tn.y + Nw * tn.z);
+  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+}`);
     };
     return m;
 }
