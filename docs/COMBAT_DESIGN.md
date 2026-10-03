@@ -156,12 +156,27 @@ to the strike.
 - A duel starts in **standoff**. The first attack to land clean in a duel deals ×1.3 posture and
   composure damage. That's an advantage, not a kill.
 
-## Special technique: Wind Step **[sim]**
+## Techniques **[sim]** (learned in The Way; see DECISIONS D5)
 
-A thrust that carries the body 1.2 m forward during windup. It costs 30 stamina and 0.1 composure.
-It reaches from outside the opponent's ideal range, which makes it strong exactly when they think
-they're safe. Whiffed, it leaves you deep in their range with long recovery. Blood Price and
-Empty Ground are **[planned]**.
+All are body movements; a technique not learned does nothing. Mastery (0–1, from landing it 40
+times) makes it up to 12% quicker and 15% cheaper.
+
+- **Passing Step** (`wind_step`, known from the start; 1 then C): a thrust that carries the body
+  1.2 m forward during windup. 30 stamina, 0.1 composure. Whiffed, you are deep and slow.
+- **Kesa-giri** (needs Strength I; 2 then C): a full-body diagonal. Windup 0.5 s, damage ×1.3,
+  posture 34 and ×1.6 against a guard: it breaks guards a diagonal would not. Recovery 0.75 s.
+- **Void step** (needs Footwork I; 3 then C, A/D picks the side): a sidestep (1.1× a side step)
+  that flows into a thrust with 70% windup. Beats a committed cut, which cannot track it.
+- **Maki-otoshi** (needs Defence I; hold F, press T): a binding parry. Window ×0.85; on success
+  the attacker takes +35 posture, a 1.6× stagger and has their blade wound out of line.
+- **Iai** (needs Endurance I; attack from the scabbard): the draw-cut's windup ×0.65.
+
+## Training **[sim]**
+
+Per rank (0–3): strength +3.5% cut damage, posture and force; endurance +5% stamina regen and
+−3% costs; defence −3.5% posture taken; footwork +4% step distance and −5% step cost. Long blade:
+−25% of a heavy blade's extra swing time per rank. Short blade: +8% parry window per rank with a
+blade under 65 cm. Rivals are trained to their way of fighting and use their techniques.
 
 ## What is deliberately not here
 

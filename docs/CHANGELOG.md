@@ -13,6 +13,11 @@
 - Characters: sculpted faces. Straw training targets. Primitive pilgrims removed.
 - Journal tab. Stat progression removed. ~10k lines of dead code and React removed.
 - Performance: static batching, per-clump bamboo, 30 Hz shadow refresh; `docs/PERFORMANCE.md`.
+- Accounts (scrypt, hashed sessions, lockout); production single-process build, Dockerfile,
+  fly.toml, DEPLOY.md; in-game frame bench; playtest bot.
+- From the first hand-play: W/S fixed, dash fixed and lengthened; sculpted hands under tekko;
+  katana rebuilt from its anatomy.
+- The Way: physical training, five techniques, sword types in the forge; rivals trained.
 
 ## 2026-10-03: Session 2
 - Visuals, Mesh2Motion characters, UI system, 3D forge, combat feel (see `PROJECT_STATE.md`).

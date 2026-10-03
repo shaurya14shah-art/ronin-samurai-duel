@@ -40,3 +40,16 @@ manually via `__RONIN_DEBUG__.scene.update(1/60)` when the tab is throttled.
 - `tools/face-closeup.mjs <png> [angle]`: a close-up of a rival's face through photo mode.
 - `client/src/world/Journal.test.ts`, `JourneySave.test.ts`: the journal log, and old saves
   migrating without levels or skill points.
+
+## Playing it
+
+- `node tools/playtest.mjs [duels] [rival 0-4]`: a visible browser fights rivals with trusted
+  keyboard and mouse events through PlayerIntent. Aim (camera yaw) and the walk to the rival are
+  set directly; pointer capture is simulated because the browser refuses it to an automated
+  window. A smoke test of the whole loop, not a substitute for playing.
+- `node tools/movement-check.mjs`: walking direction and dash distances in a real page.
+- `node tools/bench-real.mjs`: frame times in a visible browser (see PERFORMANCE.md).
+- `/hand.html` on the dev server: the first-person hands and sword from four angles.
+- `shared/src/combat/training.test.ts`: one test per training effect and technique (each fails
+  if its rule is switched off; checked by mutating the constants).
+- `client/src/progression/Way.test.ts`: costs, prerequisites, insight, mastery, save validation.

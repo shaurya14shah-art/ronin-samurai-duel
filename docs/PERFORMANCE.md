@@ -36,3 +36,21 @@ Steps taken this session, each removing work rather than relying on a timing:
   consistently the largest single cost when it could be isolated.
 
 The biggest remaining triangle source is the instanced grass (~320 k).
+
+## Real browser (`node tools/bench-real.mjs`: visible Chromium, 1920×1080, DPR 1, Apple Silicon)
+
+Uses the in-game bench (`?bench`), which records the real animation-frame loop.
+
+| Place | Frame (median / p95) | CPU per frame | Frames over 25 ms |
+|---|---|---|---|
+| Courtyard | 16.7 / 17.6 ms | 3.4 ms | 0% |
+| Bamboo grove | 16.8 / 19.2 ms | 3.7 ms | 0% |
+| Shrine approach | 16.7 / 17.6 ms | 3.8 ms | 0% |
+| Hamlet | 16.7 / 17.7 ms | 3.6 ms | 0% |
+| Bridge | 16.7 / 17.4 ms | 3.4 ms | 0% |
+
+Frames are vsync-locked at 60 Hz, so the median shows the cap, not the headroom. The grove ran
+17.5 / 21 ms until bamboo leaf cards stopped casting shadows (culms still do). The GPU timer
+query is exposed but its readings on ANGLE/Metal are not trustworthy (they exceed the frame
+interval), so they are not used. A second tab running the game in the background halves the
+frame rate: close other game tabs when measuring.

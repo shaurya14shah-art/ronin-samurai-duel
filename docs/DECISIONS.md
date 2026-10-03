@@ -25,4 +25,14 @@ AI *decision-making*, and only through an injected seeded PRNG.
 **Decision:** XP, levels, stat-granting server actions and stat-modifying schools are frozen and
 will be removed from combat math. Progression will be mastery (techniques learned by doing,
 rival knowledge, reputation), designed after the slice.
-**Status:** Recorded, not yet executed in the client.
+**Status:** Superseded by D5 (the old system was removed in session 3).
+
+## D5. Progression is physical training, bounded (2026-10-03)
+**Decision:** At the player's request, progression returns as *The Way*: physical only.
+Conditioning (strength, endurance, defence, footwork) and blade proficiency (long, short), three
+ranks each, worth about a tenth at most per branch; techniques that are body movements
+(passing step, kesa-giri, void step, maki-otoshi, iai), learned with insight and mastered by
+landing them. Insight comes from duels won. No levels, no XP from hits, nothing magical.
+**Why:** The archived plan (progression = knowledge, stat growth ≤ 10%, mastery by use) and the
+player's ask for physical moves and sword types. Player skill still decides duels.
+**Online:** no conditioning, every technique open to both fighters: only skill decides.
