@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildHead } from './Face';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { attackPose, type AttackKind, type Duelist, type Line } from '@ronin/combat';
@@ -165,6 +166,27 @@ class Arm {
     }
 }
 
+/** Middle of the mannequin's head in its bind pose (model space, metres). */
+const HEAD_CENTRE = new THREE.Vector3(0, 1.692, 0.006);
+const tucked = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+
+/** A copy of the body with the head's own vertices pulled inward, out of sight inside the sculpted head. */
+function tuckedHead(g: THREE.BufferGeometry): THREE.BufferGeometry {
+    const done = tucked.get(g);
+    if (done) return done;
+    const out = g.clone();
+    const p = out.attributes.position, j = out.attributes.skinIndex, w = out.attributes.skinWeight;
+    for (let i = 0; i < p.count; i++) {
+        let hw = 0;
+        for (let k = 0; k < 4; k++) if (j.getComponent(i, k) === 6 || j.getComponent(i, k) === 7) hw += w.getComponent(i, k);
+        if (hw < 0.5) continue;
+        p.setXYZ(i, HEAD_CENTRE.x + (p.getX(i) - HEAD_CENTRE.x) * 0.7, HEAD_CENTRE.y + (p.getY(i) - HEAD_CENTRE.y) * 0.7, HEAD_CENTRE.z + (p.getZ(i) - HEAD_CENTRE.z) * 0.7);
+    }
+    out.computeVertexNormals();
+    tucked.set(g, out);
+    return out;
+}
+
 export class Swordsman extends THREE.Group {
     private model: THREE.Object3D;
     private mixer: THREE.AnimationMixer;
@@ -196,6 +218,7 @@ export class Swordsman extends THREE.Group {
         const body = this.findBody();
         body.material = new THREE.MeshStandardMaterial({ color: look.skin ?? 0x9a7356, roughness: 0.62 });
         this.dress(body, look);
+        this.addFace(body, look);
         if (look.hat !== false) this.addKasa();
 
         this.mixer = new THREE.AnimationMixer(this.model);
@@ -312,6 +335,22 @@ export class Swordsman extends THREE.Group {
         const mesh = new THREE.SkinnedMesh(shell, new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, roughness: 0.93 }));
         mesh.bind(body.skeleton, body.bindMatrix);
         body.parent!.add(mesh);
+    }
+
+    /**
+     * The mannequin's head is a blank, low-poly egg. Tuck it inside and give the figure a
+     * sculpted head (Face.ts) that rides the head bone.
+     */
+    private addFace(body: THREE.SkinnedMesh, look: SwordsmanLook): void {
+        body.geometry = tuckedHead(body.geometry);
+        const head = this.model.getObjectByName('head')!;
+        this.model.updateMatrixWorld(true);
+        const parts = buildHead(look.skin ?? 0x9a7356);
+        const centre = body.localToWorld(HEAD_CENTRE.clone());
+        head.worldToLocal(centre);
+        parts.group.position.copy(centre);
+        parts.group.quaternion.copy(head.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(body.getWorldQuaternion(new THREE.Quaternion())));
+        head.add(parts.group);
     }
 
     private addKasa(): void {
