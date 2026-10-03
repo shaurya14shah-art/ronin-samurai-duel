@@ -4,7 +4,8 @@ import { ATTACKS } from './constants.js';
 import { Duel } from './duel.js';
 import { DuelAI, PERSONALITIES, freshMemory, seededRandom, type PersonalityName, type RivalMemory } from './ai.js';
 import { yawTo } from './math.js';
-import type { DuelEvent, DuelistInput } from './types.js';
+import type { DuelEvent, DuelistInput, TechniqueId } from './types.js';
+import { cleanTraining } from './duelist.js';
 
 function arena(): Duel {
   const duel = new Duel();
@@ -100,4 +101,29 @@ test('on the fourth encounter the rival changes its approach', () => {
   memory.encounters = 3;
   const ai = new DuelAI('ai', 'foe', PERSONALITIES.patient, memory);
   assert.notEqual(ai.personality.name, 'patient');
+});
+
+test('a trained rival uses what it knows: it binds instead of parrying, and voids a committed cut', () => {
+  const answers = (known: TechniqueId[]) => {
+    const duel = arena();
+    duel.get('foe')!.pos.z = 1.5;
+    duel.get('ai')!.training = cleanTraining({ known });
+    const ai = new DuelAI('ai', 'foe', { ...PERSONALITIES.counter, parry: 0.5, evade: 1 }, freshMemory(), seededRandom(5));
+    let binds = 0, voids = 0;
+    for (let t = 0; t < 60 * 40; t++) {
+      const foe = duel.get('foe')!;
+      const attack = foe.phase === 'ready' && t % 90 === 0 ? { dir: 'overhead' as const, committed: t % 180 === 0 } : undefined;
+      const input = ai.think(duel);
+      if (input.bind) binds++;
+      if (input.technique === 'void_step') voids++;
+      ai.learn(duel.step({ ai: input, foe: { move: { x: 0, z: 0 }, facing: Math.atan2(duel.get('ai')!.pos.x - foe.pos.x, duel.get('ai')!.pos.z - foe.pos.z), guard: false, attack } }), duel);
+      for (const f of duel.fighters) if (f.phase === 'dead') { f.phase = 'ready'; f.vitality = 100; }
+    }
+    return { binds, voids };
+  };
+  const untrainedAnswers = answers(['wind_step']);
+  const trainedAnswers = answers(['wind_step', 'maki_otoshi', 'void_step']);
+  assert.equal(untrainedAnswers.binds + untrainedAnswers.voids, 0, 'nothing it has not learned');
+  assert.ok(trainedAnswers.binds > 0, `binds ${trainedAnswers.binds}`);
+  assert.ok(trainedAnswers.voids > 0, `voids ${trainedAnswers.voids}`);
 });

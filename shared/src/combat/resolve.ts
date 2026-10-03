@@ -1,8 +1,8 @@
 import {
   BASE_DAMAGE, BODY_RADIUS, CLASH, CLEAN_FROM, CONTACT_DAMAGE, CONTACT_POSTURE, FIRST_STRIKE, GUARD_BREAK_STAGGER,
-  GUARD_CONE, GUARD_TABLE, HIT_STAGGER, MAX_POSTURE, MID_FROM, PARRY, RATTLE, STANCES,
+  GUARD_CONE, GUARD_TABLE, HIT_STAGGER, MAX_POSTURE, MID_FROM, PARRY, RATTLE, STANCES, TECHNIQUE,
 } from './constants.js';
-import { addPosture, isExhausted, loseComposure, setPhase, type StepContext } from './duelist.js';
+import { addPosture, defenceMult, isExhausted, loseComposure, parryWindow, setPhase, type StepContext } from './duelist.js';
 import { bearing, clamp, dist, easeInOut, forward, lerp } from './math.js';
 import type { ActiveAttack, Contact, Duelist, Wounds } from './types.js';
 
@@ -85,7 +85,7 @@ export function judgeDefence(att: Duelist, def: Duelist, a: ActiveAttack): Outco
   const off = Math.abs(bearing(def.pos, def.facing, att.pos));
   const stance = STANCES[def.stance];
   if (def.phase === 'parry') {
-    const window = PARRY.window * stance.parryWindow * (0.6 + 0.4 * def.composure);
+    const window = parryWindow(def) * (def.binding ? TECHNIQUE.bindWindow : 1);
     const t = def.phaseTime;
     if (t >= PARRY.delay && t <= PARRY.delay + window && off <= PARRY.cone) return { kind: 'parry' };
     if (t > PARRY.delay + window && off <= GUARD_CONE) return { kind: 'block', quality: 0.5 };
@@ -107,19 +107,25 @@ function woundFor(def: Duelist, a: ActiveAttack): keyof Wounds {
 export function applyOutcome(att: Duelist, def: Duelist, a: ActiveAttack, contact: Contact, outcome: Outcome, ctx: StepContext): void {
   a.contact = true;
   if (outcome.kind === 'parry') {
+    // Maki-otoshi: the defender binds the blade and winds it down; the attacker is left further
+    // off balance, with their blade out of line.
+    const bind = def.binding;
     att.attack = null;
-    addPosture(att, a.posture * 1.2 + 15);
-    loseComposure(att, 0.12);
-    setPhase(att, 'stagger', PARRY.stagger);
+    addPosture(att, (a.posture * 1.2 + 15 + (bind ? TECHNIQUE.bindPosture : 0)) * defenceMult(att));
+    loseComposure(att, bind ? 0.2 : 0.12);
+    setPhase(att, 'stagger', PARRY.stagger * (bind ? TECHNIQUE.bindStagger : 1));
+    if (bind) att.rattled = TECHNIQUE.bindRattle + PARRY.stagger * TECHNIQUE.bindStagger;
     def.composure = Math.min(1, def.composure + 0.1);
+    def.binding = false;
     setPhase(def, 'recover', PARRY.successRecovery);
-    ctx.events.push({ tick: ctx.tick, type: 'parry', a: def.id, b: att.id, kind: a.kind });
+    ctx.events.push({ tick: ctx.tick, type: 'parry', a: def.id, b: att.id, kind: bind ? 'maki_otoshi' : a.kind });
     return;
   }
 
   if (outcome.kind === 'block') {
     const mult = outcome.quality >= 1 ? 1 : 1.6;
-    const posture = a.posture * mult * STANCES[def.stance].postureTaken;
+    // A kesa-giri drives through a guard; training in defence absorbs some of any blow.
+    const posture = a.posture * mult * STANCES[def.stance].postureTaken * (a.kind === 'kesa_giri' ? TECHNIQUE.kesaGuardPosture : 1) * defenceMult(def);
     const stamina = 6 * a.force * mult;
     def.stamina = Math.max(0, def.stamina - stamina);
     def.sinceStaminaSpend = 0;
@@ -151,7 +157,7 @@ export function applyOutcome(att: Duelist, def: Duelist, a: ActiveAttack, contac
   def.vitality = Math.max(0, def.vitality - damage);
   def.sinceHurt = 0;
   loseComposure(def, 0.15 * fs);
-  addPosture(def, a.posture * CONTACT_POSTURE[contact] * STANCES[def.stance].postureTaken * fs);
+  addPosture(def, a.posture * CONTACT_POSTURE[contact] * STANCES[def.stance].postureTaken * fs * defenceMult(def));
   if (wound) {
     def.wounds[wound] = Math.min(2, def.wounds[wound] + 1);
     if (wound === 'torso') loseComposure(def, 0.1);

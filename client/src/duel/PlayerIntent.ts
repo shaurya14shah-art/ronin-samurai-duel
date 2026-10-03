@@ -1,4 +1,4 @@
-import type { AttackDir, DuelistInput, Line, Stance } from '@ronin/combat';
+import type { ActiveTechnique, AttackDir, DuelistInput, Line, Stance } from '@ronin/combat';
 import { InputSystem } from '../core/InputSystem';
 
 const STANCE_ORDER: Stance[] = ['middle', 'high', 'low', 'fluid', 'empty'];
@@ -15,19 +15,24 @@ export class PlayerIntent {
     private guardLine: Line = 'center';
     private cycleStance = false;
     public enabled = true;
+    /** The technique the technique key performs (chosen with 1–3). */
+    public selected: ActiveTechnique = 'wind_step';
+    public static readonly SLOTS: ActiveTechnique[] = ['wind_step', 'kesa_giri', 'void_step'];
 
     constructor(private input: InputSystem) {
         // Only a captured pointer is a sword hand: menu clicks must never become cuts.
         input.on('mousedown', () => { if (this.live()) this.queueAttack(false); });
         input.on('rightmousedown', () => { if (this.live()) this.pending.feint = true; });
-        input.on('middlemousedown', () => { if (this.live()) this.pending.technique = 'wind_step'; });
+        input.on('middlemousedown', () => { if (this.live()) this.pending.technique = this.selected; });
         input.on('keydown', (code: string) => {
             if (!this.live()) return;
             switch (code) {
                 case 'KeyR': this.queueAttack(true); break;
                 case 'KeyB': this.pending.feint = true; break;
-                case 'KeyT': this.pending.parry = true; break;
-                case 'KeyC': this.pending.technique = 'wind_step'; break;
+                // T parries; T while guarding (F held) binds the blade instead (maki-otoshi, once learned).
+                case 'KeyT': if (this.input.isKeyPressed('KeyF')) this.pending.bind = true; else this.pending.parry = true; break;
+                case 'KeyC': this.pending.technique = this.selected; break;
+                case 'Digit1': case 'Digit2': case 'Digit3': this.selected = PlayerIntent.SLOTS[Number(code.slice(5)) - 1]; break;
                 case 'KeyX': this.pending.draw = true; break;
                 case 'KeyV': this.cycleStance = true; break;
                 case 'KeyQ': case 'Space': this.queueStep(); break;
@@ -69,6 +74,7 @@ export class PlayerIntent {
         if (p.technique) out.technique = p.technique;
         if (p.feint) out.feint = true;
         if (p.parry) out.parry = true;
+        if (p.bind) { out.bind = true; out.parry = true; }
         if (p.step) out.step = p.step;
         if (p.draw) out.draw = true;
         if (this.cycleStance) out.stance = STANCE_ORDER[(STANCE_ORDER.indexOf(stance) + 1) % STANCE_ORDER.length];

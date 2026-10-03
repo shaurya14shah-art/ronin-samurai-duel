@@ -16,6 +16,9 @@ test('untrusted input is clamped, enum-checked, and junk is dropped', () => {
   assert.equal(i.guardLine, undefined);
   assert.equal(i.stance, 'high');
   assert.equal(i.step, undefined, 'zero step ignored');
+  assert.equal(sanitizeInput({ facing: 0, technique: 'fireball' })!.technique, undefined, 'only real techniques');
+  assert.equal(sanitizeInput({ facing: 0, technique: 'kesa_giri', bind: true })!.technique, 'kesa_giri');
+  assert.equal(sanitizeInput({ facing: 0, bind: 'yes' })!.bind, undefined);
 });
 
 test('flooding is rate limited and one-shot intents are neither lost nor repeated', () => {

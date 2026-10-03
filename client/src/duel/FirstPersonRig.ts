@@ -47,6 +47,8 @@ const WINDUP: Record<AttackKind, PoseDef> = {
     low: P([-0.24, -0.42, -0.44], [-0.4, -0.6, 0.6], [0.4, 0.6, -0.6]),
     draw_cut: P([-0.17, -0.52, -0.48], [0.1, -0.22, 1], [0, 1, 0]),
     wind_step: P([0.07, -0.25, -0.26], [-0.05, 0.1, -1], [0, -1, 0]),
+    // Kesa-giri: raised high over the left shoulder, the whole body loaded behind it.
+    kesa_giri: P([-0.36, 0.3, -0.5], [-0.42, 0.85, 0.32], [0.65, -0.3, -0.6]),
 };
 const MID: Record<AttackKind, PoseDef> = {
     overhead: P([0.02, -0.10, -0.56], [0, 0.18, -1], [0, -1, -0.2]),
@@ -58,6 +60,7 @@ const MID: Record<AttackKind, PoseDef> = {
     low: P([0.00, -0.27, -0.56], [0, -0.05, -1], [0.3, 0.9, 0]),
     draw_cut: P([-0.02, -0.25, -0.56], [-0.2, 0.05, -1], [1, 0, 0]),
     wind_step: P([0.05, -0.19, -0.48], [-0.04, 0.09, -1], [0, -1, 0]),
+    kesa_giri: P([0.0, -0.17, -0.6], [-0.12, 0.25, -1], [0.7, -0.7, 0]),
 };
 const END: Record<AttackKind, PoseDef> = {
     overhead: P([0.02, -0.27, -0.58], [0, -0.4, -1], [0, -1, 0.3]),
@@ -69,6 +72,8 @@ const END: Record<AttackKind, PoseDef> = {
     low: P([0.20, 0.12, -0.50], [0.5, 0.75, -0.4], [0.5, 0.6, -0.3]),
     draw_cut: P([0.30, -0.11, -0.42], [0.95, 0.02, 0.2], [0.3, 0, 0.95]),
     wind_step: P([0.04, -0.06, -0.78], [-0.03, 0.08, -1], [0, -1, 0]),
+    // Carried right through, low across the body.
+    kesa_giri: P([0.3, -0.36, -0.44], [0.8, -0.5, -0.4], [0.5, -0.8, 0.3]),
 };
 
 /** Scabbard pose in yaw space (does not pitch with the head): left hip, hilt forward. */

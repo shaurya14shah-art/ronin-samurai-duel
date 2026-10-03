@@ -31,7 +31,25 @@ export const COST = {
   step: 10,
   feint: 8,
   windStep: 30,
+  kesaGiri: 28,
+  voidStep: 22,
+  bind: 12,
 } as const;
+
+/** Training effects per rank (ranks 0–3). Three ranks of anything are worth about a tenth. */
+export const TRAINING = {
+  maxRank: 3,
+  strength: 0.035,          // cut damage, posture and force
+  endurance: { regen: 0.05, cost: 0.03 },
+  defence: 0.035,           // posture taken, from blocks and hits
+  footwork: { distance: 0.04, cost: 0.05 },
+  longBlade: 0.25,          // share of a heavy blade's extra swing time removed
+  shortBlade: 0.08,         // parry window, with a blade under SHORT_BLADE
+} as const;
+export const SHORT_BLADE = 0.65;
+export const MASTERY = { windup: 0.12, cost: 0.15 } as const;
+/** Techniques: the bind's window is tighter than a parry's; the void step's counter is quick. */
+export const TECHNIQUE = { bindWindow: 0.85, bindPosture: 35, bindStagger: 1.6, bindRattle: 0.6, voidSide: 1.1, voidQuick: 0.7, iaiWindup: 0.65, kesaGuardPosture: 1.6 } as const;
 
 export const BASE_DAMAGE = 40;
 export const CONTACT_DAMAGE = { clean: 1, graze: 0.5, mid: 0.7, jammed: 0.25 } as const;
@@ -91,6 +109,8 @@ export const ATTACKS: Record<AttackKind, AttackDef> = {
   low: { line: 'low', windup: 0.32, active: 0.14, recovery: 0.44, arcStart: -35 * DEG, arcEnd: 35 * DEG, extend: false, reachBonus: -0.1, damage: 0.8, posture: 18, force: 0.9, lungeWindup: 0, lungeActive: 0.15 },
   draw_cut: { line: 'right', windup: 0.38, active: 0.14, recovery: 0.5, arcStart: -55 * DEG, arcEnd: 55 * DEG, extend: false, reachBonus: 0, damage: 1, posture: 22, force: 1.1, lungeWindup: 0.1, lungeActive: 0.2 },
   wind_step: { line: 'center', windup: 0.36, active: 0.10, recovery: 0.6, arcStart: -6 * DEG, arcEnd: 6 * DEG, extend: true, reachBonus: 0.3, damage: 1.1, posture: 24, force: 1.2, lungeWindup: 1.2, lungeActive: 0.2 },
+  // Kesa-giri: the whole body behind one diagonal from the shoulder. Drives through a guard.
+  kesa_giri: { line: 'right', windup: 0.5, active: 0.16, recovery: 0.75, arcStart: -42 * DEG, arcEnd: 42 * DEG, extend: false, reachBonus: 0.05, damage: 1.3, posture: 34, force: 1.5, lungeWindup: 0.25, lungeActive: 0.2 },
 };
 
 /** Guard quality: GUARD_TABLE[guardLine][incomingLine]. */

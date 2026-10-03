@@ -5,7 +5,29 @@ export type Line = 'high' | 'left' | 'right' | 'center' | 'low';
 
 /** Attacks a fighter can request directly. Directions are named from the attacker's side. */
 export type AttackDir = 'overhead' | 'diag_l' | 'diag_r' | 'horiz_l' | 'horiz_r' | 'thrust' | 'low';
-export type AttackKind = AttackDir | 'draw_cut' | 'wind_step';
+export type AttackKind = AttackDir | 'draw_cut' | 'wind_step' | 'kesa_giri';
+
+/** Physical techniques, learned through training (see Training). None is magic: each is a body movement. */
+export type TechniqueId = 'wind_step' | 'kesa_giri' | 'void_step' | 'maki_otoshi' | 'iai';
+/** Techniques performed with the technique key (the others ride on the draw and the parry). */
+export type ActiveTechnique = 'wind_step' | 'kesa_giri' | 'void_step';
+
+/**
+ * A fighter's training. Conditioning ranks (0–3 each) are deliberately small: all of it together
+ * is worth about a tenth; the duel is decided by the hands. Blade proficiencies reduce what a long
+ * blade's weight costs, or sharpen a short blade's parry. Mastery (0–1) comes from using a
+ * technique well, and makes it quicker and cheaper.
+ */
+export interface Training {
+  strength: number;
+  endurance: number;
+  defence: number;
+  footwork: number;
+  longBlade: number;
+  shortBlade: number;
+  known: TechniqueId[];
+  mastery: Partial<Record<TechniqueId, number>>;
+}
 
 export type Stance = 'high' | 'middle' | 'low' | 'fluid' | 'empty';
 
@@ -35,7 +57,9 @@ export interface DuelistInput {
   guard: boolean;
   guardLine?: Line;
   attack?: { dir: AttackDir; committed: boolean };
-  technique?: 'wind_step';
+  technique?: ActiveTechnique;
+  /** Maki-otoshi: a parry that binds and winds the incoming blade down (if learned). */
+  bind?: boolean;
   feint?: boolean;
   parry?: boolean;
   /** Local step direction (x = right, z = forward). */
@@ -89,7 +113,10 @@ export interface Duelist {
   guarding: boolean;
   guardLine: Line;
   attack: ActiveAttack | null;
-  buffered: { attack?: DuelistInput['attack']; technique?: 'wind_step'; ttl: number } | null;
+  buffered: { attack?: DuelistInput['attack']; technique?: 'wind_step' | 'kesa_giri'; ttl: number; quick?: boolean } | null;
+  /** The current parry is a bind (maki-otoshi). */
+  binding: boolean;
+  training: Training;
   stamina: number;
   posture: number;
   /** 0..1. Never shown as a bar. */
@@ -140,7 +167,7 @@ export interface DuelEvent {
   a: string;
   /** The other party, if any. */
   b?: string;
-  kind?: AttackKind;
+  kind?: AttackKind | TechniqueId;
   line?: Line;
   contact?: Contact;
   quality?: number;

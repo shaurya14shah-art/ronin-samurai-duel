@@ -1,6 +1,6 @@
 import { ATTACKS, COMMITTED, DT, PARRY } from './constants.js';
 import type { Duel } from './duel.js';
-import { buildAttack } from './duelist.js';
+import { buildAttack, knows } from './duelist.js';
 import { dist, yawTo, type Vec2 } from './math.js';
 import type { AttackDir, AttackKind, Duelist, DuelEvent, DuelistInput, Line, Phase, Stance } from './types.js';
 
@@ -285,6 +285,8 @@ export class DuelAI {
         const feintFirst = this.random() < this.personality.feint * (1 + this.memoryOf('parries'));
         this.plan = { kind, committed, feintFirst };
         this.feintedThisAttack = false;
+        // A rival who knows kesa-giri uses it to break a guard it sees held.
+        if (inReach && knows(me, 'kesa_giri') && o.guarding && me.stamina > 45 && this.random() < 0.45) { input.technique = 'kesa_giri'; input.guard = false; this.neutral = 0; return input; }
         if (inReach) input.attack = { dir: kind as AttackDir, committed };
         else { this.stepIn = { kind, committed }; input.step = { x: 0, z: 1 }; }
         input.guard = false;
@@ -330,13 +332,17 @@ export class DuelAI {
       case 'parry':
         if (duel.tick >= this.parryAt && me.phase === 'ready') {
           input.parry = true;
+          // A rival trained in maki-otoshi binds the blade instead.
+          if (knows(me, 'maki_otoshi')) input.bind = true;
           this.answer = 'spent';
         }
         break;
       case 'step':
         if (me.phase === 'ready') {
-          // Thrusts are beaten sideways, wide cuts backwards.
-          input.step = line === 'center' ? { x: this.circle, z: 0 } : { x: 0, z: -1 };
+          // Thrusts are beaten sideways, wide cuts backwards; a committed cut, by one who knows
+          // the void step, is stepped off and countered.
+          if (o.committed && knows(me, 'void_step') && me.stamina > 30) input.technique = 'void_step', input.move = { x: this.circle, z: 0 };
+          else input.step = line === 'center' ? { x: this.circle, z: 0 } : { x: 0, z: -1 };
           this.answer = 'guard';
         }
         break;

@@ -1,7 +1,7 @@
 import { Room, Client } from '@colyseus/core';
 import { Records, identity } from '../records.js';
 import { Accounts, type Account } from '../accounts.js';
-import { Duel, DT, InputBuffer, type DuelEvent, type DuelistInput, type NetSnapshot } from '../../../shared/src/combat/index.js';
+import { ALL_TECHNIQUES, Duel, DT, InputBuffer, type DuelEvent, type DuelistInput, type NetSnapshot } from '../../../shared/src/combat/index.js';
 
 // A 1v1 duel, authoritative on the server. The shared deterministic sim runs here at 60 Hz;
 // clients send intent only (validated by InputBuffer/sanitizeInput) and receive the
@@ -26,6 +26,8 @@ setInterval(() => { records.flush(); accounts.flush(); }, 5000).unref();
 
 const SPAWNS = [{ x: 0, z: -16.5, facing: Math.PI }, { x: 0, z: -23.5, facing: 0 }];
 const ROUND_PAUSE = 4;
+/** Online, only skill decides: every technique known, no conditioning, the standard blade. */
+const ONLINE_BODY = { drawn: false, training: { known: ALL_TECHNIQUES } };
 
 export class DuelRoom extends Room {
   maxClients = 2;
@@ -85,7 +87,7 @@ export class DuelRoom extends Room {
     this.names[id] = name;
     this.verified[id] = !!account;
     this.identities[id] = account ? `acct:${account.id}` : identity(options.identity);
-    if (!this.duel.get(id)) this.duel.add(id, { x: spawn.x, z: spawn.z }, spawn.facing, { drawn: false });
+    if (!this.duel.get(id)) this.duel.add(id, { x: spawn.x, z: spawn.z }, spawn.facing, ONLINE_BODY);
     this.inputs.set(id, new InputBuffer(spawn.facing));
     client.send('welcome', { you: id, names: this.names, records: this.recordsView(), verified: this.verified });
     this.broadcast('joined', { id, name, record: records.get(this.identities[id]), verified: !!account }, { except: client });
@@ -152,7 +154,7 @@ export class DuelRoom extends Room {
     for (const f of [...this.duel.fighters]) {
       const spawn = SPAWNS[f.id === 'p0' ? 0 : 1];
       this.duel.remove(f.id);
-      this.duel.add(f.id, { x: spawn.x, z: spawn.z }, spawn.facing, { drawn: false });
+      this.duel.add(f.id, { x: spawn.x, z: spawn.z }, spawn.facing, ONLINE_BODY);
       this.inputs.get(f.id)?.reset(spawn.facing);
     }
     this.duel.firstStrikeAvailable = true;

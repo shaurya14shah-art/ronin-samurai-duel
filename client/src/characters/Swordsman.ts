@@ -63,6 +63,7 @@ const WINDUP: Record<AttackKind, Pose> = {
     low: { p: [0.3, 0.82, 0.12], r: [2.4, 0, -0.55] },
     draw_cut: { p: [0.26, 1.0, 0.2], r: [1.6, 0, -1.4] },
     wind_step: { p: [-0.04, 1.14, 0.06], r: [1.57, 0, 0] },
+    kesa_giri: { p: [0.42, 1.85, 0.08], r: [-0.35, 0, -0.9] },
 };
 const STRIKE_END: Record<AttackKind, Pose> = {
     overhead: { p: [-0.02, 1.0, 0.62], r: [1.9, 0, 0] },
@@ -74,6 +75,7 @@ const STRIKE_END: Record<AttackKind, Pose> = {
     low: { p: [-0.26, 1.3, 0.58], r: [0.95, 0, 0.55] },
     draw_cut: { p: [-0.5, 1.24, 0.46], r: [1.5, 0, 1.1] },
     wind_step: { p: [-0.04, 1.24, 0.84], r: [1.57, 0, 0] },
+    kesa_giri: { p: [-0.42, 0.82, 0.55], r: [1.75, 0, 0.85] },
 };
 /** Scabbard on the left hip (figure's +x), hilt forward and up. */
 const SAYA: Pose = { p: [0.19, 0.98, 0.16], r: [1.95, 0.05, -0.25] };

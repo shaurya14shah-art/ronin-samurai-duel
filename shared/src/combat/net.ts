@@ -35,7 +35,8 @@ export function sanitizeInput(raw: unknown): DuelistInput | null {
     const dir = (r.attack as any).dir;
     if (typeof dir === 'string' && (DIRS as readonly string[]).includes(dir)) input.attack = { dir: dir as AttackDir, committed: (r.attack as any).committed === true };
   }
-  if (r.technique === 'wind_step') input.technique = 'wind_step';
+  if (r.technique === 'wind_step' || r.technique === 'kesa_giri' || r.technique === 'void_step') input.technique = r.technique;
+  if (r.bind === true) input.bind = true;
   if (r.feint === true) input.feint = true;
   if (r.parry === true) input.parry = true;
   const step = vec(r.step);
@@ -45,7 +46,7 @@ export function sanitizeInput(raw: unknown): DuelistInput | null {
   return input;
 }
 
-const ONE_SHOTS = ['attack', 'technique', 'feint', 'parry', 'step', 'stance', 'draw'] as const;
+const ONE_SHOTS = ['attack', 'technique', 'feint', 'parry', 'bind', 'step', 'stance', 'draw'] as const;
 const hasShot = (i: DuelistInput) => ONE_SHOTS.some(k => i[k] !== undefined);
 
 /** Most ticks of input the server holds for a player before it skips plain (held-only) ones. */
